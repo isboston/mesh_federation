@@ -124,6 +124,15 @@ Follow [docs/deployment-and-testing.md](docs/deployment-and-testing.md) and [doc
 
 ---
 
+## Branching & Workflow
+
+This repository follows a three-branch Git workflow (`main` and `release` are protected against direct pushes):
+- **`develop`** — integration branch for completed tasks and new features before release testing (branch feature work off `develop` and open PRs back to `develop`).
+- **`release`** (or `release/<version>`, cut from `develop`) — release preparation, version bumps, bug fixes, and documentation updates; merged into `main` and back into `develop` when ready.
+- **`main`** — production-ready stable code only; releases are tagged here.
+
+---
+
 ## License
 
 This project is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE).
