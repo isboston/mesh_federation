@@ -41,7 +41,7 @@ flowchart LR
 
 Откройте раздел **Mesh Federation** на верхней панели навигации Nextcloud (иконка графа из трёх узлов) и перейдите во вкладку **«Узлы и связи»**.
 
-![Вкладка Узлы и связи](../assets/02-nodes-topology.png)
+![Вкладка Узлы и связи](../assets/ru-02-nodes-topology.png)
 
 ### 2.1. Инициализация локального узла
 Заполните блок **«Инициализация / настройки локального узла»** на каждом сервере:
@@ -165,7 +165,7 @@ sudo nginx -t && sudo systemctl reload nginx
 
 Перейдите во вкладку **«Документы и шаринг»**.
 
-![Вкладка Документы и шаринг](../assets/01-resources-tab.png)
+![Вкладка Документы и шаринг](../assets/ru-01-resources-tab.png)
 
 ### 3.1. Публикация файла в Mesh Federation
 1. В блоке **«Опубликовать локальный файл в Mesh Federation»** выберите нужный документ (`.xlsx`, `.docx`, `.pptx`, `.csv` и т.д.) из вашего локального хранилища Nextcloud.
@@ -300,11 +300,11 @@ Nginx на NC-2
 
 На узле, который сейчас является `Active Master` (`Node-1`), документ открывается напрямую на локальном DS (`Mode: local`):
 
-![Редактор OnlyOffice на Node-1](../assets/03-editor-node1.png)
+![Редактор OnlyOffice на Node-1](../assets/ru-03-editor-node1.png)
 
 На другом сервере (`Node-2`) в этот же момент открывается **та же самая сессия** на `DS-1` через локальный Nginx площадки (`Mode: proxy`):
 
-![Редактор OnlyOffice на Node-2 в режиме proxy](../assets/04-editor-node2-proxy.png)
+![Редактор OnlyOffice на Node-2 в режиме proxy](../assets/ru-04-editor-node2-proxy.png)
 
 ### Верхняя панель управления редактора
 Над окном OnlyOffice расположена статусная панель с индикаторами и действиями:
