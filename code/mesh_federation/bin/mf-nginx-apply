@@ -1,0 +1,81 @@
+#!/bin/sh
+# Mesh Federation privileged Nginx apply helper.
+# Install once per Nextcloud VM as /usr/local/sbin/mf-nginx-apply (root:root, 0755).
+# Config: /etc/mf-nginx-apply.conf (root:root, 0644) with a single line: staging_dir=<path>
+# Sudoers: www-data ALL=(root) NOPASSWD: /usr/local/sbin/mf-nginx-apply
+# The Nextcloud app stages mf-maps.conf / mf-locations.inc into staging_dir and invokes
+# this script via `sudo -n`. No arguments are accepted. Output is a single JSON line.
+set -eu
+
+CONF=/etc/mf-nginx-apply.conf
+MAPS_DST=/etc/nginx/conf.d/mf-maps.conf
+LOC_DST=/etc/nginx/conf.d/mf-locations.inc
+
+fail() {
+    printf '{"ok":false,"error":"%s"}\n' "$1"
+    exit 1
+}
+
+rollback() {
+    if [ -f "$BK/mf-maps.conf" ]; then
+        cp -a "$BK/mf-maps.conf" "$MAPS_DST"
+    else
+        rm -f "$MAPS_DST"
+    fi
+    if [ -f "$BK/mf-locations.inc" ]; then
+        cp -a "$BK/mf-locations.inc" "$LOC_DST"
+    else
+        rm -f "$LOC_DST"
+    fi
+}
+
+sanitize_detail() {
+    tail -c 400 "$1" | tr '\r\n\t"' '    ' | sed 's/\\/\\\\/g'
+}
+
+[ -r "$CONF" ] || fail "config_missing"
+STAGING=$(sed -n 's/^staging_dir=//p' "$CONF" | head -n 1 | tr -d '\r' | sed 's/[[:space:]]*$//; s:/*$::')
+case "$STAGING" in
+    /*) ;;
+    *) fail "bad_staging_path" ;;
+esac
+[ -n "$STAGING" ] || fail "bad_staging_path"
+[ -d "$STAGING" ] || fail "staging_dir_missing"
+[ -f "$STAGING/mf-maps.conf" ] || fail "staged_maps_missing"
+[ -f "$STAGING/mf-locations.inc" ] || fail "staged_locations_missing"
+
+# The vhost must include mf-locations.inc inside server{} (one-time setup).
+# Search on-disk configs: nginx -T would fail before the .inc file exists for the first time.
+if ! grep -Rqs 'mf-locations\.inc' /etc/nginx 2>/dev/null; then
+    fail "vhost_include_missing"
+fi
+
+mkdir -p /var/backups/mf-nginx
+BK=$(mktemp -d "/var/backups/mf-nginx/$(date +%Y%m%d%H%M%S)-XXXXXX")
+if [ -f "$MAPS_DST" ]; then cp -a "$MAPS_DST" "$BK/mf-maps.conf"; fi
+if [ -f "$LOC_DST" ]; then cp -a "$LOC_DST" "$BK/mf-locations.inc"; fi
+
+cp "$STAGING/mf-maps.conf" "$MAPS_DST"
+cp "$STAGING/mf-locations.inc" "$LOC_DST"
+chmod 0644 "$MAPS_DST" "$LOC_DST"
+
+TLOG=$(mktemp)
+if ! nginx -t >"$TLOG" 2>&1; then
+    rollback
+    DETAIL=$(sanitize_detail "$TLOG")
+    rm -f "$TLOG"
+    printf '{"ok":false,"error":"nginx_test_failed","detail":"%s"}\n' "$DETAIL"
+    exit 1
+fi
+
+if ! nginx -s reload >"$TLOG" 2>&1; then
+    rollback
+    DETAIL=$(sanitize_detail "$TLOG")
+    rm -f "$TLOG"
+    printf '{"ok":false,"error":"nginx_reload_failed","detail":"%s"}\n' "$DETAIL"
+    exit 1
+fi
+
+rm -f "$TLOG"
+printf '{"ok":true,"message":"applied_and_reloaded","backup":"%s"}\n' "$BK"
+exit 0

@@ -1,0 +1,42 @@
+<?xml version="1.0"?>
+<info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
+    <id>mesh_federation</id>
+    <name>Mesh Federation</name>
+    <summary>Flexible N-node federation with Single-Active-Master OnlyOffice co-editing, proxy routing, and failover</summary>
+    <description><![CDATA[
+Flexible mesh federation for N independent Nextcloud + OnlyOffice DocumentServer nodes.
+Features:
+- Arbitrary node graph (star, partial mesh, full mesh) with Ed25519 signed S2S API.
+- Single active Master DocumentServer per shared resource (direct or Nginx proxy mode).
+- Revision-aware replication (epoch + revision + SHA-256) preventing version rollbacks.
+- Automatic and manual failover with split-brain protection.
+    ]]></description>
+    <version>0.6.0</version>
+    <licence>agpl</licence>
+    <author>Mesh Federation Team</author>
+    <namespace>MeshFederation</namespace>
+    <category>files</category>
+    <dependencies>
+        <php min-version="8.2" max-version="8.4"/>
+        <nextcloud min-version="30" max-version="32"/>
+    </dependencies>
+    <settings>
+        <admin>OCA\MeshFederation\Settings\AdminSettings</admin>
+    </settings>
+    <commands>
+        <command>OCA\MeshFederation\Command\NodeInitCommand</command>
+        <command>OCA\MeshFederation\Command\PeerCommand</command>
+        <command>OCA\MeshFederation\Command\StatusCommand</command>
+        <command>OCA\MeshFederation\Command\SyncCommand</command>
+        <command>OCA\MeshFederation\Command\FailoverCommand</command>
+        <command>OCA\MeshFederation\Command\NginxConfigCommand</command>
+        <command>OCA\MeshFederation\Command\NginxApplyCommand</command>
+        <command>OCA\MeshFederation\Command\ConfigCheckCommand</command>
+    </commands>
+    <background-jobs>
+        <job>OCA\MeshFederation\BackgroundJob\HealthCheckJob</job>
+        <job>OCA\MeshFederation\BackgroundJob\SyncQueueJob</job>
+        <job>OCA\MeshFederation\BackgroundJob\AutoForceSaveJob</job>
+    </background-jobs>
+</info>

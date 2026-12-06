@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Generated test cluster files & build archives
+code/dev-cluster/generated/
+code/dev-cluster/docker-compose.yml
+code/dist/
+
+# Local Obsidian workspace metadata
+docs/.obsidian/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+*.part
+*.swp
+.user_uploaded/

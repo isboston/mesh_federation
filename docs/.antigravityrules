@@ -1,0 +1,30 @@
+# Project and Knowledge Base Rules (Obsidian + Antigravity)
+
+## 1. Project Structure
+- All source code, scripts, tests, and configurations belong strictly in `/code`.
+- All documentation, specifications, notes, architecture docs, and checklists belong strictly in `/docs` (English at root `/docs/*.md`, Russian translations in `/docs/ru/*.md`).
+- Never edit or delete the hidden `/docs/.obsidian/` directory.
+
+## 2. Obsidian Note Standards
+All files created or edited in `/docs` must use Markdown (`.md`) and follow Obsidian conventions:
+- **YAML Frontmatter:** Every note must start with a metadata block:
+  ```yaml
+  ---
+  created: YYYY-MM-DD
+  status: draft | in-progress | done
+  tags: [federation, nextcloud_app]
+  ---
+  ```
+
+## 3. Versioning & Portable Package Builds
+- Use SemVer (`MAJOR.MINOR.PATCH`) in `code/mesh_federation/appinfo/info.xml`:
+  - `MINOR` (`0.2.0`, `0.3.0`, ...) — new features or significant logic changes (e.g., new failover modes, API/UI capabilities, share synchronization).
+  - `PATCH` (`0.2.1`, `0.2.2`, ...) — bug fixes, non-breaking refactoring, or documentation updates.
+  - `MAJOR` (`1.0.0`, ...) — production releases or incompatible S2S/DB protocol changes.
+- After any changes in `/code/mesh_federation` or `/docs`, always rebuild the portable archive `code/dist/mesh_federation-<version>.tar.gz` by running `python code/build_package.py` (the script also syncs documentation into the app bundle).
+
+## 4. Target Production Topology (Mandatory Context)
+Each site (federation node) runs across **two separate VMs**:
+- **Nextcloud VM:** Ubuntu with a native stack of **Nextcloud 31 + PHP 8.2/8.3 (PHP-FPM) + PostgreSQL 14+ + Nginx** (no Docker). Local Nginx and the `mf-nginx-apply` helper run directly on this VM.
+- **OnlyOffice DS VM:** A separate **Ubuntu 22.04** VM with **Docker** running the **OnlyOffice DocumentServer** container.
+- Configuration implication: `ds_internal_url` on the Nextcloud VM **always points to the network address/port of the OnlyOffice DS VM** (never `127.0.0.1`), and the Nextcloud VM and DS container must have bidirectional network reachability.
