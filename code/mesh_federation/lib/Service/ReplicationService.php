@@ -227,12 +227,6 @@ class ReplicationService {
 
         $shares = $payload['shares'] ?? [];
         $localAssignee = $this->resolveLocalOwnerForShares($shares, $localNode->getNodeUid());
-        $baseName = basename((string)$resData['file_name']);
-        $targetPath = '/Federation/' . $baseName;
-        if ($this->storage->fileExistsForUser($localAssignee, $targetPath)) {
-            $originSlug = $this->topology->sanitizeSlug((string)($resData['origin_node_uid'] ?? 'origin'));
-            $targetPath = '/Federation/' . $originSlug . '-' . $baseName;
-        }
 
         $this->db->beginTransaction();
         try {
@@ -241,7 +235,12 @@ class ReplicationService {
                 if ($metadataOnly) {
                     throw new RuntimeException('Cannot accept metadata_only invite for unknown resource: ' . $resourceUid);
                 }
-                $written = $this->storage->writeOrCreateFile($localAssignee, $targetPath, (string)$content);
+                $written = $this->storage->createReplica(
+                    $localAssignee,
+                    (string)$resData['file_name'],
+                    $this->topology->sanitizeSlug((string)($resData['origin_node_uid'] ?? 'origin')),
+                    (string)$content,
+                );
                 $res = new Resource();
                 $res->setResourceUid($resourceUid);
                 $res->setOwnerUser($localAssignee);
@@ -888,13 +887,12 @@ class ReplicationService {
             if ($newOwner !== $removedPrincipalId) {
                 try {
                     $content = $this->storage->readContent($removedPrincipalId, $resource->getLocalPath(), $resource->getLocalFileId());
-                    $baseName = basename($resource->getFileName());
-                    $newPath = '/Federation/' . $baseName;
-                    if ($this->storage->fileExistsForUser($newOwner, $newPath)) {
-                        $originSlug = $this->topology->sanitizeSlug($resource->getOriginNodeUid());
-                        $newPath = '/Federation/' . $originSlug . '-' . $baseName;
-                    }
-                    $written = $this->storage->writeOrCreateFile($newOwner, $newPath, $content);
+                    $written = $this->storage->createReplica(
+                        $newOwner,
+                        $resource->getFileName(),
+                        $this->topology->sanitizeSlug($resource->getOriginNodeUid()),
+                        $content,
+                    );
                     $this->storage->deleteFileForUser($removedPrincipalId, $resource->getLocalPath(), $resource->getLocalFileId());
 
                     $resource->setOwnerUser($newOwner);
