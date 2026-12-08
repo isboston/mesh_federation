@@ -132,36 +132,84 @@ class StorageService {
         return '/' . $conflictPath;
     }
 
-    public function listUserSpreadsheetAndDocFiles(string $userId, string $subPath = ''): array {
+    public function listUserSpreadsheetAndDocFiles(string $userId, string $subPath = '', bool $recursive = false): array {
         $userFolder = $this->rootFolder->getUserFolder($userId);
-        $target = $subPath === '' ? $userFolder : $userFolder->get(ltrim($subPath, '/'));
+        try {
+            $target = $subPath === '' ? $userFolder : $userFolder->get(ltrim($subPath, '/'));
+        } catch (NotFoundException) {
+            return [];
+        }
         if (!$target instanceof Folder) {
             return [];
         }
 
+        if (!$recursive) {
+            $result = [];
+            foreach ($target->getDirectoryListing() as $node) {
+                $entry = $this->serializeListingNode($userFolder, $node, true);
+                if ($entry !== null) {
+                    $result[] = $entry;
+                }
+            }
+            return $result;
+        }
+
+        $maxDepth = 12;
+        $maxEntries = 2000;
         $result = [];
-        foreach ($target->getDirectoryListing() as $node) {
-            /** @var Node $node */
-            if ($node instanceof File) {
-                $result[] = [
-                    'id' => (int)$node->getId(),
-                    'name' => $node->getName(),
-                    'path' => $userFolder->getRelativePath($node->getPath()),
-                    'size' => $node->getSize(),
-                    'mtime' => $node->getMTime(),
-                    'mime_type' => $node->getMimeType(),
-                ];
-            } elseif ($node instanceof Folder && !str_starts_with($node->getName(), '.')) {
-                $result[] = [
-                    'id' => (int)$node->getId(),
-                    'name' => $node->getName(),
-                    'path' => $userFolder->getRelativePath($node->getPath()),
-                    'is_folder' => true,
-                    'mtime' => $node->getMTime(),
-                ];
+        $queue = [[$target, 0]];
+        $skipRootDirs = $subPath === '' ? ['Federation', 'MeshFederation'] : [];
+
+        while (!empty($queue) && count($result) < $maxEntries) {
+            [$folder, $depth] = array_shift($queue);
+            foreach ($folder->getDirectoryListing() as $node) {
+                /** @var Node $node */
+                $name = $node->getName();
+                if (str_starts_with($name, '.')) {
+                    continue;
+                }
+                if ($node instanceof File) {
+                    $entry = $this->serializeListingNode($userFolder, $node, false);
+                    if ($entry !== null) {
+                        $result[] = $entry;
+                    }
+                    if (count($result) >= $maxEntries) {
+                        break;
+                    }
+                } elseif ($node instanceof Folder && $depth < $maxDepth) {
+                    if ($depth === 0 && in_array($name, $skipRootDirs, true)) {
+                        continue;
+                    }
+                    $queue[] = [$node, $depth + 1];
+                }
             }
         }
+
+        usort($result, static fn (array $a, array $b): int => strnatcasecmp((string)$a['path'], (string)$b['path']));
         return $result;
+    }
+
+    private function serializeListingNode(Folder $userFolder, Node $node, bool $includeFolders): ?array {
+        if ($node instanceof File) {
+            return [
+                'id' => (int)$node->getId(),
+                'name' => $node->getName(),
+                'path' => $userFolder->getRelativePath($node->getPath()),
+                'size' => $node->getSize(),
+                'mtime' => $node->getMTime(),
+                'mime_type' => $node->getMimeType(),
+            ];
+        }
+        if ($includeFolders && $node instanceof Folder && !str_starts_with($node->getName(), '.')) {
+            return [
+                'id' => (int)$node->getId(),
+                'name' => $node->getName(),
+                'path' => $userFolder->getRelativePath($node->getPath()),
+                'is_folder' => true,
+                'mtime' => $node->getMTime(),
+            ];
+        }
+        return null;
     }
 
     public function ensureUserFolder(string $userId, string $relativeDir): Folder {

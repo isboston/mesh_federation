@@ -24,6 +24,7 @@
             // Publish card
             publish_title: 'Publish Local File to Mesh Federation',
             publish_file_label: 'File from your storage',
+            publish_file_filter_ph: 'Filter by folder or filename...',
             publish_failover_label: 'Failover Policy',
             publish_failover_tip: 'Defines behavior when the Active Master server goes down or becomes unreachable',
             failover_opt_quorum: 'priority_quorum (majority quorum, split-brain safe)',
@@ -34,7 +35,7 @@
             failover_hint_manual: 'Automatic failover disabled: when Master is unreachable, the file stays in read-only mode until a user or admin manually creates an autonomous branch.',
             publish_btn: 'Publish to Mesh',
             publish_btn_tip: 'Registers the selected file in Mesh Federation and makes this server its Active Master for co-editing',
-            no_root_files: 'No supported files in root directory',
+            no_root_files: 'No files found in storage',
             select_file_err: 'Please select a file',
             file_published_ok: 'File published to Mesh Federation',
             local_files_err: 'Failed to load local files: {err}',
@@ -218,6 +219,7 @@
             // Publish card
             publish_title: 'Опубликовать локальный файл в Mesh Federation',
             publish_file_label: 'Файл из вашего хранилища',
+            publish_file_filter_ph: 'Фильтр по папке или имени файла...',
             publish_failover_label: 'Политика Failover',
             publish_failover_tip: 'Определяет поведение при падении или недоступности Active Master-сервера',
             failover_opt_quorum: 'priority_quorum (кворум большинства без split-brain)',
@@ -228,7 +230,7 @@
             failover_hint_manual: 'Автоматическое переключение отключено: при недоступности Master файл остаётся в readonly, пока пользователь или админ вручную не создаст отдельную автономную ветку.',
             publish_btn: 'Опубликовать в Mesh',
             publish_btn_tip: 'Регистрирует выбранный файл в Mesh Federation и делает этот сервер его Active Master для совместного редактирования',
-            no_root_files: 'Нет файлов в корневом каталоге',
+            no_root_files: 'В хранилище не найдено файлов',
             select_file_err: 'Выберите файл',
             file_published_ok: 'Файл опубликован в Mesh Federation',
             local_files_err: 'Не удалось загрузить локальные файлы: {err}',
