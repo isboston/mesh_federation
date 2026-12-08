@@ -1,7 +1,11 @@
 (() => {
     'use strict';
 
-    const supportedExt = new Set(['xlsx', 'xls', 'ods', 'csv', 'docx', 'doc', 'odt', 'pptx', 'ppt', 'odp']);
+    const supportedExt = new Set([
+        'xlsx', 'xls', 'xlsm', 'xlt', 'xltx', 'xltm', 'ods', 'ots', 'fods', 'csv',
+        'docx', 'doc', 'docm', 'dot', 'dotx', 'dotm', 'odt', 'ott', 'fodt', 'rtf',
+        'pptx', 'ppt', 'pptm', 'pot', 'potx', 'pps', 'ppsx', 'odp', 'otp', 'fodp',
+    ]);
     let byFileId = {};
     let byPath = {};
 
@@ -116,9 +120,10 @@
 
         const cached = lookupCachedResource(fileId, fullPath);
         const ext = (fileName.split('.').pop() || '').toLowerCase();
+        const isOffice = supportedExt.has(ext);
         const inFedFolder = fullPath.startsWith('/Federation/') || fullPath.startsWith('/MeshFederation/');
 
-        if (cached || (inFedFolder && supportedExt.has(ext))) {
+        if (isOffice && (cached || inFedFolder)) {
             e.preventDefault();
             e.stopPropagation();
             if (typeof e.stopImmediatePropagation === 'function') {
@@ -155,9 +160,10 @@
                 const node = nodes[0];
                 const fid = getNodeFileId(node);
                 const path = getNodePath(node);
-                if (lookupCachedResource(fid, path)) return true;
                 const ext = path.split('.').pop().toLowerCase();
-                return supportedExt.has(ext) && (path.startsWith('/Federation/') || path.startsWith('/MeshFederation/'));
+                if (!supportedExt.has(ext)) return false;
+                if (lookupCachedResource(fid, path)) return true;
+                return path.startsWith('/Federation/') || path.startsWith('/MeshFederation/');
             },
             exec: async (node) => {
                 const fid = getNodeFileId(node);

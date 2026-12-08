@@ -14,15 +14,92 @@
     };
     const t = (k, vars) => I18N.t(k, vars);
 
+    let lastSessionErrorKey = '';
+    let lastSessionErrorVars = {};
+    let fileSyncSession = null;
+
     I18N.applyDom(document);
     I18N.mountLangSwitch(document.getElementById('mf-lang-switch'), () => {
         if (lastSessionErrorKey) {
             showError(t(lastSessionErrorKey, lastSessionErrorVars));
         }
+        if (fileSyncSession) {
+            renderFileSyncCard(fileSyncSession);
+        }
     });
 
-    let lastSessionErrorKey = '';
-    let lastSessionErrorVars = {};
+    function formatBytes(bytes) {
+        if (bytes === null || bytes === undefined || Number.isNaN(Number(bytes))) return '-';
+        let n = Number(bytes);
+        const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+        let i = 0;
+        while (n >= 1024 && i < units.length - 1) {
+            n /= 1024;
+            i++;
+        }
+        return (i === 0 ? String(n) : n.toFixed(2)) + ' ' + units[i];
+    }
+
+    function renderFileSyncCard(session) {
+        const box = document.getElementById('mf-onlyoffice-container');
+        if (!box) return;
+        const res = session.resource || {};
+        box.innerHTML = '';
+
+        const card = document.createElement('div');
+        card.className = 'mf-card';
+        card.style.maxWidth = '720px';
+        card.style.margin = '40px auto';
+
+        const h3 = document.createElement('h3');
+        h3.textContent = t('ed_filesync_title');
+        card.appendChild(h3);
+
+        const p = document.createElement('p');
+        p.style.opacity = '0.88';
+        p.textContent = res.state === 'syncing' ? t('ed_filesync_syncing') : t('ed_filesync_desc');
+        card.appendChild(p);
+
+        const meta = document.createElement('p');
+        const nameStrong = document.createElement('strong');
+        nameStrong.textContent = res.file_name || res.resource_uid || '';
+        meta.appendChild(nameStrong);
+        meta.appendChild(document.createTextNode(' · ' + t('ed_filesync_size') + ': ' + formatBytes(session.file_size)));
+        card.appendChild(meta);
+
+        if (res.content_hash) {
+            const hashP = document.createElement('p');
+            const codeEl = document.createElement('code');
+            codeEl.textContent = t('ed_filesync_hash') + ': ' + res.content_hash;
+            hashP.appendChild(codeEl);
+            card.appendChild(hashP);
+        }
+
+        const actions = document.createElement('div');
+        actions.className = 'mf-actions';
+        actions.style.marginTop = '14px';
+
+        const dl = document.createElement('a');
+        dl.className = 'mf-btn primary';
+        dl.textContent = t('ed_filesync_download');
+        dl.href = url('/api/v1/resources/' + encodeURIComponent(resourceUid) + '/download');
+        if (res.state === 'syncing') {
+            dl.setAttribute('aria-disabled', 'true');
+        }
+        actions.appendChild(dl);
+
+        const localPath = String(res.local_path || '/');
+        const parentDir = localPath.includes('/') ? (localPath.slice(0, localPath.lastIndexOf('/')) || '/') : '/';
+        const filesBase = window.OC && OC.generateUrl ? OC.generateUrl('/apps/files/files') : '/index.php/apps/files/files';
+        const openFiles = document.createElement('a');
+        openFiles.className = 'mf-btn';
+        openFiles.textContent = t('btn_open_files');
+        openFiles.href = filesBase + '?dir=' + encodeURIComponent(parentDir);
+        actions.appendChild(openFiles);
+
+        card.appendChild(actions);
+        box.appendChild(card);
+    }
 
     function url(path) {
         return window.OC && OC.generateUrl
@@ -87,6 +164,14 @@
             if (stateEl) {
                 stateEl.textContent = res.state || 'unknown';
                 stateEl.className = 'mf-badge ' + (res.state || '');
+            }
+
+            if (session.status === 'file_sync') {
+                const fsBtn = document.getElementById('mf-ed-forcesave');
+                if (fsBtn) fsBtn.disabled = true;
+                fileSyncSession = session;
+                renderFileSyncCard(session);
+                return;
             }
 
             const isOk = session.status === 'ok' || session.status === 'readonly_fallback';

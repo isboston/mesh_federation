@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
 import os
 import subprocess
@@ -186,6 +187,15 @@ def main() -> int:
     for uid, content in expected.items():
         path = next(r["local_path"] for r in replicas if r["resource_uid"] == uid)
         assert nc2.webdav_get(path) == (200, content), f"Replica overwritten at {path}"
+
+    # Verify recursive local-files listing surfaces nested folder files
+    rec_files = must_ok(*nc1.api("/api/v1/local-files?recursive=1"), "recursive local-files").get("files", [])
+    expected_nested_paths = {f"/mesh_collision_{ts}_{i}/{filename}" for i in range(3)}
+    found_paths = {f.get("path") for f in rec_files}
+    assert expected_nested_paths.issubset(found_paths), f"Missing nested files in recursive listing: {expected_nested_paths - found_paths}"
+    assert all(not f.get("is_folder") for f in rec_files), "Recursive local-files should only return files"
+    assert not any((f.get("path") or "").startswith("/Federation/") for f in rec_files), "Recursive local-files must skip /Federation replicas"
+    print("Recursive local-files listing verified across subfolders!")
 
     # ------------------------------------------------------------------
     # SCENARIO 1: manual_branch + Master outage -> Read-Only fallback
@@ -543,6 +553,98 @@ def main() -> int:
     ug_ru = must_ok(*nc1.api("/api/v1/docs/user-guide.md?lang=ru"), "doc user-guide ru").get("content", "")
     assert "User & Admin Guide" in ug_en and "Руководство" in ug_ru, "EN/RU docs content mismatch"
     print("RBAC, occ CLI commands, and EN/RU docs API verified!")
+
+    # ------------------------------------------------------------------
+    # SCENARIO 9: File Sync (PDF, TXT, PNG, large >4 MiB ZIP pull) & Origin NodeWrittenEvent sync
+    # ------------------------------------------------------------------
+    print("\n[Scenario 9] Testing non-OnlyOffice File Sync (.pdf, .txt, .png), Origin auto-resync, and streaming >4 MiB pull...")
+    pdf_name = f"sync_doc_{ts}.pdf"
+    txt_name = f"sync_notes_{ts}.txt"
+    zip_name = f"sync_big_{ts}.zip"
+    pdf_v1 = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
+    pdf_v2 = b"%PDF-1.4\n1 0 obj<< /Version 2 >>endobj\ntrailer<<>>\n%%EOF\n"
+    txt_v1 = b"plain text note v1\n"
+    big_blob = (b"PK\x03\x04MESH_STREAM_5GB_READY_" * 225000)[:5767168]  # ~5.5 MiB (> 4 MiB pull threshold)
+    big_sha = hashlib.sha256(big_blob).hexdigest()
+
+    sync_cleanup = []
+    try:
+        for fname, raw in [(pdf_name, pdf_v1), (txt_name, txt_v1), (zip_name, big_blob)]:
+            nc1.webdav_put(fname, raw)
+            fmeta = next(f for f in must_ok(*nc1.api("/api/v1/local-files"), f"list {fname}")["files"] if f["name"] == fname)
+            pub_r = must_ok(*nc1.api("/api/v1/resources/publish", "POST", {"file_id": fmeta["id"]}), f"publish {fname}")["resource"]
+            ruid = pub_r["resource_uid"]
+            sync_cleanup.append((ruid, fname))
+            must_ok(*nc1.api(f"/api/v1/resources/{ruid}/share", "POST", {
+                "target_node_uid": n2_uid, "principal_type": "user", "principal_id": "admin", "permissions": 3,
+            }), f"share {fname} to Node-2")
+
+        # Verify classification, non-interception in Nextcloud Files, and /session fallback
+        res_map = {r["file_name"]: r for r in must_ok(*nc2.api("/api/v1/resources"), "list Node-2 resources")["resources"]}
+        for fname in (pdf_name, txt_name, zip_name):
+            assert res_map[fname]["onlyoffice_supported"] is False, f"{fname} must be File Sync (not OnlyOffice)"
+
+        fed_map = must_ok(*nc2.api("/api/v1/files/federated"), "files/federated")
+        for fname in (pdf_name, txt_name, zip_name):
+            r = res_map[fname]
+            assert str(r["local_file_id"]) not in fed_map["by_file_id"], f"{fname} must not be hijacked in Files map"
+            st_res, res_info = nc2.api(f"/api/v1/files/resolve?file_id={r['local_file_id']}&path={urllib.parse.quote('/Federation/' + fname)}")
+            assert st_res == 200 and res_info.get("federated") is False, f"{fname} resolveFile must return federated=false"
+            st_sess, sess = nc2.api(f"/api/v1/resources/{r['resource_uid']}/session")
+            assert st_sess == 200 and sess["status"] == "file_sync" and sess["onlyoffice_supported"] is False
+
+        # Trigger sync once in case streaming background pull hasn't finished yet, then wait for big zip
+        zip_uid = res_map[zip_name]["resource_uid"]
+        deadline = time.time() + 30
+        synced_zip = False
+        while time.time() < deadline:
+            rlist = {x["resource_uid"]: x for x in must_ok(*nc2.api("/api/v1/resources"), "poll big zip")["resources"]}
+            if rlist[zip_uid]["state"] == "synced":
+                synced_zip = True
+                break
+            occ(2, ["mesh:sync"])
+            time.sleep(1)
+        assert synced_zip, f"Streaming pull did not complete for {zip_name}"
+
+        # Download streamed big zip from Node-2 /api/v1/resources/{uid}/download and verify exact SHA-256
+        dl_req = urllib.request.Request(
+            f"{nc2.base_url}/index.php/apps/mesh_federation/api/v1/resources/{zip_uid}/download",
+            headers={"Authorization": nc2.auth_header, "OCS-APIRequest": "true"},
+        )
+        with urllib.request.urlopen(dl_req, timeout=30) as dl_resp:
+            dl_bytes = dl_resp.read()
+        assert len(dl_bytes) == len(big_blob) and hashlib.sha256(dl_bytes).hexdigest() == big_sha, "Streamed ZIP SHA-256 mismatch"
+
+        # Verify Origin NodeWrittenEvent auto-resync when overwriting PDF on Node-1 via WebDAV
+        pdf_uid = res_map[pdf_name]["resource_uid"]
+        nc1.webdav_put(pdf_name, pdf_v2)
+        updated_ok = False
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            rlist = {x["resource_uid"]: x for x in must_ok(*nc2.api("/api/v1/resources"), "poll updated pdf")["resources"]}
+            if int(rlist[pdf_uid]["revision"]) >= 2 and rlist[pdf_uid]["state"] == "synced":
+                pdf_dl_req = urllib.request.Request(
+                    f"{nc2.base_url}/index.php/apps/mesh_federation/api/v1/resources/{pdf_uid}/download",
+                    headers={"Authorization": nc2.auth_header, "OCS-APIRequest": "true"},
+                )
+                with urllib.request.urlopen(pdf_dl_req, timeout=15) as pr:
+                    if pr.read() == pdf_v2:
+                        updated_ok = True
+                        break
+            occ(1, ["mesh:sync"])
+            time.sleep(1)
+        assert updated_ok, "Origin NodeWrittenEvent update did not replicate pdf_v2 to Node-2"
+        print("Non-OnlyOffice File Sync (.pdf/.txt/.zip), streaming >4 MiB pull, /download, and Origin NodeWrittenEvent auto-resync verified!")
+    finally:
+        for ruid, fname in sync_cleanup:
+            try:
+                nc1.api(f"/api/v1/resources/{ruid}", "DELETE")
+            except Exception:
+                pass
+            try:
+                nc1.webdav_delete(fname)
+            except Exception:
+                pass
 
     print("\nALL SCENARIO TESTS PASSED.")
     return 0

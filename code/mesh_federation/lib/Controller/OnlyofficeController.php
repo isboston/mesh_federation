@@ -16,6 +16,7 @@ use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
 use OCP\AppFramework\Http\Attribute\PublicPage;
 use OCP\AppFramework\Http\DataDownloadResponse;
 use OCP\AppFramework\Http\DataResponse;
+use OCP\AppFramework\Http\StreamResponse;
 use OCP\IRequest;
 
 class OnlyofficeController extends Controller {
@@ -32,7 +33,7 @@ class OnlyofficeController extends Controller {
     #[PublicPage]
     #[NoAdminRequired]
     #[NoCSRFRequired]
-    public function download(string $resourceUid): DataDownloadResponse|DataResponse {
+    public function download(string $resourceUid): StreamResponse|DataDownloadResponse|DataResponse {
         $token = (string)$this->request->getParam('token', '');
         if (!$this->crypto->verifyDownloadToken($token, $resourceUid)) {
             return new DataResponse(['error' => 'Invalid download token'], Http::STATUS_FORBIDDEN);
@@ -43,8 +44,7 @@ class OnlyofficeController extends Controller {
             return new DataResponse(['error' => 'Resource not found'], Http::STATUS_NOT_FOUND);
         }
 
-        $content = $this->storage->readContent($resource->getOwnerUser(), $resource->getLocalPath(), $resource->getLocalFileId());
-        return new DataDownloadResponse($content, $resource->getFileName(), $resource->getMimeType());
+        return $this->storage->buildDownloadResponse($resource->getOwnerUser(), $resource->getLocalPath(), $resource->getLocalFileId());
     }
 
     #[PublicPage]

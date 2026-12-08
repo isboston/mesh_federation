@@ -15,6 +15,7 @@ use OCA\MeshFederation\Db\ShareMapper;
 use OCA\MeshFederation\Db\SyncQueueItem;
 use OCA\MeshFederation\Db\SyncQueueMapper;
 use OCP\Constants;
+use OCP\Files\File;
 use OCP\IDBConnection;
 use OCP\IGroupManager;
 use OCP\Share\IManager as ShareManager;
@@ -22,10 +23,34 @@ use OCP\Share\IShare;
 use RuntimeException;
 
 class ReplicationService {
+    public const INLINE_TRANSFER_LIMIT_BYTES = 4194304; // 4 MiB; larger files stream directly via pull
+    private const PULL_PREFIX = '__PULL__:';
+
     private static bool $syncingLocalShares = false;
+    private static int $suppressWriteDepth = 0;
 
     public static function isSyncingLocalShares(): bool {
         return self::$syncingLocalShares;
+    }
+
+    public static function isSuppressingFileWriteEvents(): bool {
+        return self::$suppressWriteDepth > 0;
+    }
+
+    /**
+     * Execute a write callback without re-triggering NodeWrittenEvent propagation.
+     *
+     * @template T
+     * @param callable(): T $callback
+     * @return T
+     */
+    public static function runWithWriteEventsSuppressed(callable $callback): mixed {
+        self::$suppressWriteDepth++;
+        try {
+            return $callback();
+        } finally {
+            self::$suppressWriteDepth = max(0, self::$suppressWriteDepth - 1);
+        }
     }
 
     public function __construct(
@@ -59,20 +84,18 @@ class ReplicationService {
         }
 
         $localNode = $this->topology->getLocalNode();
-        $file = $this->storage->getFileByIdForUser($userId, $fileId);
-        $content = $file->getContent();
-        $hash = hash('sha256', $content);
-
-        $relativePath = $this->storage->getRelativePathForUser($userId, $file);
+        $meta = $this->storage->getFileMetaForUser($userId, '', $fileId);
+        $hash = (string)$meta['sha256'];
+        $relativePath = (string)$meta['path'];
         $resourceUid = $this->crypto->generateUuidV4();
 
         $res = new Resource();
         $res->setResourceUid($resourceUid);
         $res->setOwnerUser($userId);
-        $res->setLocalFileId((int)$file->getId());
+        $res->setLocalFileId((int)$meta['file_id']);
         $res->setLocalPath($relativePath);
-        $res->setFileName($file->getName());
-        $res->setMimeType($file->getMimeType());
+        $res->setFileName((string)$meta['name']);
+        $res->setMimeType((string)$meta['mime_type']);
         $res->setOriginNodeUid($localNode->getNodeUid());
         $res->setActiveMasterUid($localNode->getNodeUid());
         $res->setEpoch(1);
@@ -95,9 +118,10 @@ class ReplicationService {
         $this->peerMapper->insert($rp);
 
         $this->auditLog->append($resourceUid, 'resource_published', $localNode->getNodeUid(), $userId, [
-            'file_name' => $file->getName(),
+            'file_name' => (string)$meta['name'],
             'path' => $relativePath,
             'failover_mode' => $failoverMode,
+            'size' => (int)$meta['size'],
         ]);
 
         return $res;
@@ -153,18 +177,36 @@ class ReplicationService {
         $participants = array_map(static fn (ResourcePeer $p) => $p->toArray(), $this->peerMapper->findByResource($resourceUid));
         $shares = array_map(static fn (Share $s) => $s->toArray(), $this->shareMapper->findByResource($resourceUid));
 
+        $transferredInline = true;
         if ($isLocalTarget) {
             $this->syncLocalNextcloudShares($resource, $shares, $localNode->getNodeUid());
             $resp = ['local' => true];
         } else {
-            $content = $this->storage->readContent($resource->getOwnerUser(), $resource->getLocalPath(), $resource->getLocalFileId());
-            $invitePayload = [
-                'resource' => $resource->toArray(),
-                'participants' => $participants,
-                'shares' => $shares,
-                'content_b64' => base64_encode($content),
-            ];
+            $meta = $this->storage->getFileMetaForUser($resource->getOwnerUser(), $resource->getLocalPath(), $resource->getLocalFileId());
+            if ((int)$meta['size'] > self::INLINE_TRANSFER_LIMIT_BYTES) {
+                $transferredInline = false;
+                $invitePayload = [
+                    'resource' => $resource->toArray(),
+                    'participants' => $participants,
+                    'shares' => $shares,
+                    'transfer_mode' => 'pull',
+                    'pull_from_uid' => $localNode->getNodeUid(),
+                    'file_size' => (int)$meta['size'],
+                    'content_hash' => (string)$meta['sha256'],
+                ];
+            } else {
+                $content = $this->storage->readContent($resource->getOwnerUser(), $resource->getLocalPath(), $resource->getLocalFileId());
+                $invitePayload = [
+                    'resource' => $resource->toArray(),
+                    'participants' => $participants,
+                    'shares' => $shares,
+                    'content_b64' => base64_encode($content),
+                ];
+            }
             $resp = $this->s2sClient->requestJson($targetNode, 'POST', '/s2s/v1/resources/' . $resourceUid . '/invite', $invitePayload, 15);
+            if (($resp['status'] ?? '') === 'pull_queued') {
+                $transferredInline = false;
+            }
         }
 
         // Propagate updated participants & shares to all other already-linked peers of this resource
@@ -189,13 +231,15 @@ class ReplicationService {
             }
         }
 
-        $rp = $this->peerMapper->findOne($resourceUid, $targetNodeUid);
-        if ($rp !== null) {
-            $rp->setSyncedEpoch($resource->getEpoch());
-            $rp->setSyncedRevision($resource->getRevision());
-            $rp->setSyncedHash($resource->getContentHash());
-            $rp->setLastSyncAt(time());
-            $this->peerMapper->update($rp);
+        if ($transferredInline) {
+            $rp = $this->peerMapper->findOne($resourceUid, $targetNodeUid);
+            if ($rp !== null) {
+                $rp->setSyncedEpoch($resource->getEpoch());
+                $rp->setSyncedRevision($resource->getRevision());
+                $rp->setSyncedHash($resource->getContentHash());
+                $rp->setLastSyncAt(time());
+                $this->peerMapper->update($rp);
+            }
         }
 
         $this->auditLog->append($resourceUid, 'resource_shared', $localNode->getNodeUid(), $actorUser, [
@@ -219,9 +263,10 @@ class ReplicationService {
         }
 
         $metadataOnly = !empty($payload['metadata_only']);
+        $isPullTransfer = ($payload['transfer_mode'] ?? '') === 'pull';
         $contentB64 = (string)($payload['content_b64'] ?? '');
-        $content = $metadataOnly ? '' : base64_decode($contentB64, true);
-        if (!$metadataOnly && $content === false) {
+        $content = ($metadataOnly || $isPullTransfer) ? '' : base64_decode($contentB64, true);
+        if (!$metadataOnly && !$isPullTransfer && $content === false) {
             throw new RuntimeException('Invalid base64 payload in share invite.');
         }
 
@@ -235,11 +280,13 @@ class ReplicationService {
                 if ($metadataOnly) {
                     throw new RuntimeException('Cannot accept metadata_only invite for unknown resource: ' . $resourceUid);
                 }
-                $written = $this->storage->createReplica(
-                    $localAssignee,
-                    (string)$resData['file_name'],
-                    $this->topology->sanitizeSlug((string)($resData['origin_node_uid'] ?? 'origin')),
-                    (string)$content,
+                $written = self::runWithWriteEventsSuppressed(
+                    fn () => $this->storage->createReplica(
+                        $localAssignee,
+                        (string)$resData['file_name'],
+                        $this->topology->sanitizeSlug((string)($resData['origin_node_uid'] ?? 'origin')),
+                        $isPullTransfer ? '' : (string)$content,
+                    )
                 );
                 $res = new Resource();
                 $res->setResourceUid($resourceUid);
@@ -253,11 +300,25 @@ class ReplicationService {
                 $res->setEpoch((int)$resData['epoch']);
                 $res->setRevision((int)$resData['revision']);
                 $res->setSessionNonce((string)($resData['session_nonce'] ?? ''));
-                $res->setContentHash($written['sha256']);
+                $res->setContentHash($isPullTransfer ? (string)($payload['content_hash'] ?? ($resData['content_hash'] ?? '')) : $written['sha256']);
                 $res->setFailoverMode((string)($resData['failover_mode'] ?? Resource::FAILOVER_QUORUM));
-                $res->setState(Resource::STATE_SYNCED);
+                $res->setState($isPullTransfer ? Resource::STATE_SYNCING : Resource::STATE_SYNCED);
                 $res->setUpdatedAt(time());
                 $this->resourceMapper->insert($res);
+
+                if ($isPullTransfer) {
+                    $pullFromUid = (string)($payload['pull_from_uid'] ?? $senderNodeUid);
+                    $this->upsertPullQueueItem(
+                        $resourceUid,
+                        $localNode->getNodeUid(),
+                        $pullFromUid,
+                        (int)$resData['epoch'],
+                        (int)$resData['revision'],
+                        (string)$res->getContentHash(),
+                        (string)$resData['active_master_uid'],
+                        (string)($resData['session_nonce'] ?? ''),
+                    );
+                }
             } else {
                 $res = $existing;
             }
@@ -368,21 +429,56 @@ class ReplicationService {
         foreach ($due as $item) {
             try {
                 $resource = $this->resourceMapper->findByUid($item->getResourceUid());
-                $targetNode = $this->nodeMapper->findByUid($item->getTargetNodeUid());
-                if ($resource === null || $targetNode === null) {
+                if ($resource === null) {
                     $this->syncQueueMapper->delete($item);
                     continue;
                 }
 
-                $content = $this->storage->readContent($resource->getOwnerUser(), $resource->getLocalPath(), $resource->getLocalFileId());
-                $reply = $this->s2sClient->requestJson($targetNode, 'POST', '/s2s/v1/resources/' . $resource->getResourceUid() . '/replicate', [
-                    'active_master_uid' => $resource->getActiveMasterUid(),
-                    'epoch' => $resource->getEpoch(),
-                    'revision' => $resource->getRevision(),
-                    'session_nonce' => $resource->getSessionNonce(),
-                    'content_hash' => $resource->getContentHash(),
-                    'content_b64' => base64_encode($content),
-                ], 15);
+                $lastErr = (string)$item->getLastError();
+                if (str_starts_with($lastErr, self::PULL_PREFIX)) {
+                    $pullMeta = json_decode(substr($lastErr, strlen(self::PULL_PREFIX)), true);
+                    if (!is_array($pullMeta) || empty($pullMeta['from'])) {
+                        $this->syncQueueMapper->delete($item);
+                        continue;
+                    }
+                    $this->executeQueuedPullItem($item, $resource, $pullMeta);
+                    $stats['sent']++;
+                    continue;
+                }
+
+                $targetNode = $this->nodeMapper->findByUid($item->getTargetNodeUid());
+                if ($targetNode === null) {
+                    $this->syncQueueMapper->delete($item);
+                    continue;
+                }
+
+                $meta = $this->storage->getFileMetaForUser($resource->getOwnerUser(), $resource->getLocalPath(), $resource->getLocalFileId());
+                $usePull = !empty($meta) && (int)($meta['size'] ?? 0) > self::INLINE_TRANSFER_LIMIT_BYTES;
+                if ($usePull) {
+                    $localNode = $this->topology->getLocalNode();
+                    $reqPayload = [
+                        'active_master_uid' => $resource->getActiveMasterUid(),
+                        'epoch' => $resource->getEpoch(),
+                        'revision' => $resource->getRevision(),
+                        'session_nonce' => $resource->getSessionNonce(),
+                        'content_hash' => (string)$meta['sha256'],
+                        'file_size' => (int)$meta['size'],
+                        'transfer_mode' => 'pull',
+                        'pull_from_uid' => $localNode->getNodeUid(),
+                    ];
+                } else {
+                    $content = $this->storage->readContent($resource->getOwnerUser(), $resource->getLocalPath(), $resource->getLocalFileId());
+                    $reqPayload = [
+                        'active_master_uid' => $resource->getActiveMasterUid(),
+                        'epoch' => $resource->getEpoch(),
+                        'revision' => $resource->getRevision(),
+                        'session_nonce' => $resource->getSessionNonce(),
+                        'content_hash' => $resource->getContentHash(),
+                        'content_b64' => base64_encode($content),
+                    ];
+                }
+
+                $reply = $this->s2sClient->requestJson($targetNode, 'POST', '/s2s/v1/resources/' . $resource->getResourceUid() . '/replicate', $reqPayload, 15);
 
                 $status = $reply['status'] ?? null;
                 if (in_array($status, ['rejected_stale', 'conflict_saved', 'conflict_with_autonomous'], true)) {
@@ -392,6 +488,12 @@ class ReplicationService {
                     ]);
                     $this->syncQueueMapper->delete($item);
                     $stats['failed']++;
+                    continue;
+                }
+                if ($status === 'pull_queued') {
+                    // Peer queued an asynchronous streaming pull and will acknowledge via /replicate-ack once verified.
+                    $this->syncQueueMapper->delete($item);
+                    $stats['sent']++;
                     continue;
                 }
                 if (!in_array($status, ['applied', 'already_up_to_date'], true)) {
@@ -431,8 +533,62 @@ class ReplicationService {
         $incomingRev = (int)($payload['revision'] ?? 0);
         $incomingHash = (string)($payload['content_hash'] ?? '');
         $incomingMaster = (string)($payload['active_master_uid'] ?? $senderNodeUid);
-        $contentB64 = (string)($payload['content_b64'] ?? '');
+        $isPullTransfer = ($payload['transfer_mode'] ?? '') === 'pull';
 
+        if ($isPullTransfer) {
+            $localNode = $this->topology->getLocalNode();
+            $this->db->beginTransaction();
+            try {
+                $resource = $this->resourceMapper->findByUid($resourceUid);
+                if ($resource === null) {
+                    throw new RuntimeException('Unknown resource for replication: ' . $resourceUid);
+                }
+                $localEpoch = $resource->getEpoch();
+                $localRev = $resource->getRevision();
+                if ($incomingEpoch < $localEpoch || ($incomingEpoch === $localEpoch && $incomingRev < $localRev)) {
+                    $this->auditLog->append($resourceUid, 'replication_rejected_stale', $senderNodeUid, 'system', [
+                        'incoming' => [$incomingEpoch, $incomingRev],
+                        'local' => [$localEpoch, $localRev],
+                    ]);
+                    $this->db->commit();
+                    return ['status' => 'rejected_stale', 'epoch' => $localEpoch, 'revision' => $localRev];
+                }
+                if (
+                    $incomingEpoch === $localEpoch
+                    && $incomingRev === $localRev
+                    && $resource->getState() !== Resource::STATE_SYNCING
+                    && $incomingHash !== ''
+                    && hash_equals($resource->getContentHash(), $incomingHash)
+                ) {
+                    $this->db->commit();
+                    return ['status' => 'already_up_to_date', 'epoch' => $localEpoch, 'revision' => $localRev];
+                }
+
+                $pullFromUid = (string)($payload['pull_from_uid'] ?? $senderNodeUid);
+                $this->upsertPullQueueItem(
+                    $resourceUid,
+                    $localNode->getNodeUid(),
+                    $pullFromUid,
+                    $incomingEpoch,
+                    $incomingRev,
+                    $incomingHash,
+                    $incomingMaster,
+                    (string)($payload['session_nonce'] ?? ''),
+                );
+                if ($resource->getState() === Resource::STATE_SYNCED || $resource->getState() === Resource::STATE_READONLY) {
+                    $resource->setState(Resource::STATE_SYNCING);
+                    $resource->setUpdatedAt(time());
+                    $this->resourceMapper->update($resource);
+                }
+                $this->db->commit();
+                return ['status' => 'pull_queued', 'epoch' => $incomingEpoch, 'revision' => $incomingRev];
+            } catch (\Throwable $e) {
+                $this->db->rollBack();
+                throw $e;
+            }
+        }
+
+        $contentB64 = (string)($payload['content_b64'] ?? '');
         $content = base64_decode($contentB64, true);
         if ($content === false) {
             throw new RuntimeException('Invalid base64 content in replication payload.');
@@ -450,94 +606,312 @@ class ReplicationService {
                 throw new RuntimeException('Unknown resource for replication: ' . $resourceUid);
             }
 
-            $localEpoch = $resource->getEpoch();
-            $localRev = $resource->getRevision();
-
-            // Reject stale epochs or older revisions (prevents version rollback)
-            if ($incomingEpoch < $localEpoch || ($incomingEpoch === $localEpoch && $incomingRev < $localRev)) {
-                $this->auditLog->append($resourceUid, 'replication_rejected_stale', $senderNodeUid, 'system', [
-                    'incoming' => [$incomingEpoch, $incomingRev],
-                    'local' => [$localEpoch, $localRev],
-                ]);
-                $this->db->commit();
-                return ['status' => 'rejected_stale', 'epoch' => $localEpoch, 'revision' => $localRev];
-            }
-
-            // Detect split-brain divergence at the exact same (epoch, revision) with different content
-            if ($incomingEpoch === $localEpoch && $incomingRev === $localRev) {
-                if (hash_equals($resource->getContentHash(), $actualHash)) {
-                    $this->db->commit();
-                    return ['status' => 'already_up_to_date', 'epoch' => $localEpoch, 'revision' => $localRev];
-                }
-
-                $conflictPath = $this->storage->createConflictCopy(
-                    $resource->getOwnerUser(),
-                    $resource->getLocalPath(),
-                    $senderNodeUid,
-                    $content
-                );
-                $resource->setState(Resource::STATE_CONFLICT);
-                $resource->setUpdatedAt(time());
-                $this->resourceMapper->update($resource);
-
-                $this->auditLog->append($resourceUid, 'split_brain_conflict_detected', $senderNodeUid, 'system', [
-                    'epoch' => $localEpoch,
-                    'revision' => $localRev,
-                    'conflict_copy' => $conflictPath,
-                ]);
-                $this->db->commit();
-                return ['status' => 'conflict_saved', 'conflict_path' => $conflictPath];
-            }
-
-            // If this node was in autonomous mode, do not overwrite local edits silently
-            if ($resource->getState() === Resource::STATE_AUTONOMOUS) {
-                $conflictPath = $this->storage->createConflictCopy(
-                    $resource->getOwnerUser(),
-                    $resource->getLocalPath(),
-                    $senderNodeUid,
-                    $content
-                );
-                $resource->setState(Resource::STATE_CONFLICT);
-                $resource->setUpdatedAt(time());
-                $this->resourceMapper->update($resource);
-                $this->db->commit();
-                return ['status' => 'conflict_with_autonomous', 'conflict_path' => $conflictPath];
-            }
-
-            // Newer version: apply atomically
-            $written = $this->storage->writeOrCreateFile($resource->getOwnerUser(), $resource->getLocalPath(), $content);
-            $resource->setLocalFileId($written['file_id']);
-            $resource->setActiveMasterUid($incomingMaster);
-            $resource->setEpoch($incomingEpoch);
-            $resource->setRevision($incomingRev);
-            $resource->setSessionNonce((string)($payload['session_nonce'] ?? ''));
-            $resource->setContentHash($actualHash);
-            $resource->setState(Resource::STATE_SYNCED);
-            $resource->setUpdatedAt(time());
-            $this->resourceMapper->update($resource);
-
-            $localNode = $this->topology->getLocalNode();
-            $rp = $this->peerMapper->findOne($resourceUid, $localNode->getNodeUid());
-            if ($rp !== null) {
-                $rp->setSyncedEpoch($incomingEpoch);
-                $rp->setSyncedRevision($incomingRev);
-                $rp->setSyncedHash($actualHash);
-                $rp->setLastSyncAt(time());
-                $this->peerMapper->update($rp);
-            }
-
-            $this->auditLog->append($resourceUid, 'replication_applied', $senderNodeUid, 'system', [
-                'epoch' => $incomingEpoch,
-                'revision' => $incomingRev,
-                'hash' => $actualHash,
-            ]);
-
+            $result = $this->commitReplicatedVersion(
+                $resource,
+                $senderNodeUid,
+                $incomingMaster,
+                $incomingEpoch,
+                $incomingRev,
+                (string)($payload['session_nonce'] ?? ''),
+                $actualHash,
+                fn () => $this->storage->writeOrCreateFile($resource->getOwnerUser(), $resource->getLocalPath(), $content),
+                fn () => $this->storage->createConflictCopy($resource->getOwnerUser(), $resource->getLocalPath(), $senderNodeUid, $content),
+            );
             $this->db->commit();
-            return ['status' => 'applied', 'epoch' => $incomingEpoch, 'revision' => $incomingRev];
+            return $result;
         } catch (\Throwable $e) {
             $this->db->rollBack();
             throw $e;
         }
+    }
+
+    /**
+     * Record a peer's acknowledgement after an asynchronous streaming pull completes.
+     */
+    public function recordPeerPullAck(string $peerNodeUid, string $resourceUid, array $payload): array {
+        $ackEpoch = (int)($payload['epoch'] ?? 0);
+        $ackRev = (int)($payload['revision'] ?? 0);
+        $ackHash = (string)($payload['content_hash'] ?? '');
+        $status = (string)($payload['status'] ?? 'applied');
+
+        $resource = $this->resourceMapper->findByUid($resourceUid);
+        if ($resource === null) {
+            return ['ok' => false, 'error' => 'Resource not found'];
+        }
+
+        if (in_array($status, ['rejected_stale', 'conflict_saved', 'conflict_with_autonomous'], true)) {
+            $this->auditLog->append($resourceUid, 'replication_refused', $peerNodeUid, 'system', [
+                'status' => $status,
+                'epoch' => $ackEpoch,
+                'revision' => $ackRev,
+            ]);
+            return ['ok' => true, 'status' => $status];
+        }
+
+        $rp = $this->peerMapper->findOne($resourceUid, $peerNodeUid);
+        if ($rp !== null) {
+            if ($ackEpoch > $rp->getSyncedEpoch() || ($ackEpoch === $rp->getSyncedEpoch() && $ackRev >= $rp->getSyncedRevision())) {
+                $rp->setSyncedEpoch($ackEpoch);
+                $rp->setSyncedRevision($ackRev);
+                if ($ackHash !== '') {
+                    $rp->setSyncedHash($ackHash);
+                }
+                $rp->setLastSyncAt(time());
+                $this->peerMapper->update($rp);
+            }
+        }
+        return ['ok' => true, 'status' => 'ack_recorded'];
+    }
+
+    /**
+     * Propagate direct file updates (e.g. overwritten archives, PDFs, images in Nextcloud Files) to peers.
+     */
+    public function handleLocalFileUpdated(Resource $resource, File $file): bool {
+        if (self::isSuppressingFileWriteEvents()) {
+            return false;
+        }
+        $localNode = $this->topology->getLocalNode();
+        if ($resource->getActiveMasterUid() !== $localNode->getNodeUid()) {
+            return false;
+        }
+        if ($resource->getState() === Resource::STATE_EDITING) {
+            return false;
+        }
+
+        $newHash = (string)$file->hash('sha256');
+        if ($newHash === '' || hash_equals($resource->getContentHash(), $newHash)) {
+            return false;
+        }
+
+        $resourceUid = $resource->getResourceUid();
+        $resource->setLocalFileId((int)$file->getId());
+        $resource->setLocalPath($this->storage->getRelativePathForUser($resource->getOwnerUser(), $file));
+        $resource->setFileName($file->getName());
+        $resource->setMimeType($file->getMimeType());
+        $resource->setRevision($resource->getRevision() + 1);
+        $resource->setContentHash($newHash);
+        $resource->setState(Resource::STATE_SYNCED);
+        $resource->setUpdatedAt(time());
+        $this->resourceMapper->update($resource);
+
+        $this->auditLog->append($resourceUid, 'local_file_updated', $localNode->getNodeUid(), $resource->getOwnerUser(), [
+            'epoch' => $resource->getEpoch(),
+            'revision' => $resource->getRevision(),
+            'hash' => $newHash,
+            'size' => (int)$file->getSize(),
+        ]);
+
+        $this->enqueueReplicationToPeers($resource);
+        $replication = $this;
+        register_shutdown_function(static function () use ($replication): void {
+            if (function_exists('fastcgi_finish_request')) {
+                @fastcgi_finish_request();
+            }
+            @ignore_user_abort(true);
+            @set_time_limit(0);
+            try {
+                $replication->processReplicationQueue(10);
+            } catch (\Throwable) {
+                // Retry continues via SyncQueueJob
+            }
+        });
+
+        return true;
+    }
+
+    private function upsertPullQueueItem(
+        string $resourceUid,
+        string $localNodeUid,
+        string $fromNodeUid,
+        int $epoch,
+        int $revision,
+        string $hash,
+        string $masterUid,
+        string $sessionNonce,
+    ): void {
+        $meta = self::PULL_PREFIX . json_encode([
+            'from' => $fromNodeUid,
+            'epoch' => $epoch,
+            'revision' => $revision,
+            'hash' => $hash,
+            'master' => $masterUid,
+            'nonce' => $sessionNonce,
+        ], JSON_UNESCAPED_SLASHES);
+
+        $existing = $this->syncQueueMapper->findByTarget($resourceUid, $localNodeUid);
+        if ($existing === null) {
+            $item = new SyncQueueItem();
+            $item->setResourceUid($resourceUid);
+            $item->setTargetNodeUid($localNodeUid);
+            $item->setEpoch($epoch);
+            $item->setRevision($revision);
+            $item->setAttempts(0);
+            $item->setNextRetryAt(time());
+            $item->setLastError($meta);
+            $this->syncQueueMapper->insert($item);
+        } else {
+            $existing->setEpoch($epoch);
+            $existing->setRevision($revision);
+            $existing->setAttempts(0);
+            $existing->setNextRetryAt(time());
+            $existing->setLastError($meta);
+            $this->syncQueueMapper->update($existing);
+        }
+    }
+
+    private function executeQueuedPullItem(SyncQueueItem $item, Resource $resource, array $pullMeta): void {
+        @set_time_limit(0);
+        $sourceNode = $this->nodeMapper->findByUid((string)$pullMeta['from']);
+        if ($sourceNode === null) {
+            $this->syncQueueMapper->delete($item);
+            return;
+        }
+
+        $resourceUid = $resource->getResourceUid();
+        $expectedHash = (string)($pullMeta['hash'] ?? '');
+        $incomingEpoch = (int)($pullMeta['epoch'] ?? $resource->getEpoch());
+        $incomingRev = (int)($pullMeta['revision'] ?? $resource->getRevision());
+        $incomingMaster = (string)($pullMeta['master'] ?? $sourceNode->getNodeUid());
+        $sessionNonce = (string)($pullMeta['nonce'] ?? '');
+
+        $tmpPath = $this->s2sClient->downloadToTempFile($sourceNode, '/s2s/v1/resources/' . $resourceUid . '/pull', 3600);
+        try {
+            $actualHash = hash_file('sha256', $tmpPath);
+            if ($actualHash === false) {
+                throw new RuntimeException('Failed to compute SHA-256 of pulled file.');
+            }
+            if ($expectedHash !== '' && !hash_equals($expectedHash, $actualHash)) {
+                throw new RuntimeException('Pulled file SHA-256 mismatch for ' . $resourceUid);
+            }
+
+            $this->db->beginTransaction();
+            try {
+                $fresh = $this->resourceMapper->findByUid($resourceUid);
+                if ($fresh === null) {
+                    $this->syncQueueMapper->delete($item);
+                    $this->db->commit();
+                    return;
+                }
+
+                $result = $this->commitReplicatedVersion(
+                    $fresh,
+                    $sourceNode->getNodeUid(),
+                    $incomingMaster,
+                    $incomingEpoch,
+                    $incomingRev,
+                    $sessionNonce,
+                    $actualHash,
+                    fn () => $this->storage->writeFromLocalPath($fresh->getOwnerUser(), $fresh->getLocalPath(), $tmpPath),
+                    fn () => $this->storage->createConflictCopyFromLocalPath($fresh->getOwnerUser(), $fresh->getLocalPath(), $sourceNode->getNodeUid(), $tmpPath),
+                );
+                $this->syncQueueMapper->delete($item);
+                $this->db->commit();
+            } catch (\Throwable $e) {
+                $this->db->rollBack();
+                throw $e;
+            }
+
+            try {
+                $this->s2sClient->requestJson($sourceNode, 'POST', '/s2s/v1/resources/' . $resourceUid . '/replicate-ack', [
+                    'status' => $result['status'] ?? 'applied',
+                    'epoch' => $incomingEpoch,
+                    'revision' => $incomingRev,
+                    'content_hash' => $actualHash,
+                ], 8);
+            } catch (\Throwable) {
+                // ACK failure is non-fatal; data is already committed locally
+            }
+        } finally {
+            @unlink($tmpPath);
+        }
+    }
+
+    /**
+     * Shared version-check & storage commit helper for both inline and streamed replication.
+     * Must be invoked inside an active DB transaction.
+     */
+    private function commitReplicatedVersion(
+        Resource $resource,
+        string $senderNodeUid,
+        string $incomingMaster,
+        int $incomingEpoch,
+        int $incomingRev,
+        string $sessionNonce,
+        string $actualHash,
+        callable $writeFn,
+        callable $conflictFn,
+    ): array {
+        $resourceUid = $resource->getResourceUid();
+        $localEpoch = $resource->getEpoch();
+        $localRev = $resource->getRevision();
+        $isInitialPlaceholder = $resource->getState() === Resource::STATE_SYNCING && $incomingEpoch === $localEpoch && $incomingRev === $localRev;
+
+        // Reject stale epochs or older revisions (prevents version rollback)
+        if ($incomingEpoch < $localEpoch || ($incomingEpoch === $localEpoch && $incomingRev < $localRev)) {
+            $this->auditLog->append($resourceUid, 'replication_rejected_stale', $senderNodeUid, 'system', [
+                'incoming' => [$incomingEpoch, $incomingRev],
+                'local' => [$localEpoch, $localRev],
+            ]);
+            return ['status' => 'rejected_stale', 'epoch' => $localEpoch, 'revision' => $localRev];
+        }
+
+        // Detect split-brain divergence at the exact same (epoch, revision) with different content
+        if (!$isInitialPlaceholder && $incomingEpoch === $localEpoch && $incomingRev === $localRev) {
+            if (hash_equals($resource->getContentHash(), $actualHash)) {
+                return ['status' => 'already_up_to_date', 'epoch' => $localEpoch, 'revision' => $localRev];
+            }
+
+            $conflictPath = self::runWithWriteEventsSuppressed($conflictFn);
+            $resource->setState(Resource::STATE_CONFLICT);
+            $resource->setUpdatedAt(time());
+            $this->resourceMapper->update($resource);
+
+            $this->auditLog->append($resourceUid, 'split_brain_conflict_detected', $senderNodeUid, 'system', [
+                'epoch' => $localEpoch,
+                'revision' => $localRev,
+                'conflict_copy' => $conflictPath,
+            ]);
+            return ['status' => 'conflict_saved', 'conflict_path' => $conflictPath];
+        }
+
+        // If this node was in autonomous mode, do not overwrite local edits silently
+        if ($resource->getState() === Resource::STATE_AUTONOMOUS) {
+            $conflictPath = self::runWithWriteEventsSuppressed($conflictFn);
+            $resource->setState(Resource::STATE_CONFLICT);
+            $resource->setUpdatedAt(time());
+            $this->resourceMapper->update($resource);
+            return ['status' => 'conflict_with_autonomous', 'conflict_path' => $conflictPath];
+        }
+
+        // Apply payload atomically
+        $written = self::runWithWriteEventsSuppressed($writeFn);
+        $resource->setLocalFileId((int)$written['file_id']);
+        $resource->setActiveMasterUid($incomingMaster);
+        $resource->setEpoch($incomingEpoch);
+        $resource->setRevision($incomingRev);
+        $resource->setSessionNonce($sessionNonce);
+        $resource->setContentHash($actualHash);
+        $resource->setState(Resource::STATE_SYNCED);
+        $resource->setUpdatedAt(time());
+        $this->resourceMapper->update($resource);
+
+        $localNode = $this->topology->getLocalNode();
+        $rp = $this->peerMapper->findOne($resourceUid, $localNode->getNodeUid());
+        if ($rp !== null) {
+            $rp->setSyncedEpoch($incomingEpoch);
+            $rp->setSyncedRevision($incomingRev);
+            $rp->setSyncedHash($actualHash);
+            $rp->setLastSyncAt(time());
+            $this->peerMapper->update($rp);
+        }
+
+        $this->auditLog->append($resourceUid, 'replication_applied', $senderNodeUid, 'system', [
+            'epoch' => $incomingEpoch,
+            'revision' => $incomingRev,
+            'hash' => $actualHash,
+        ]);
+
+        return ['status' => 'applied', 'epoch' => $incomingEpoch, 'revision' => $incomingRev];
     }
 
     private function resolveLocalOwnerForShares(array $shares, string $localNodeUid): string {
@@ -886,12 +1260,15 @@ class ReplicationService {
             }
             if ($newOwner !== $removedPrincipalId) {
                 try {
-                    $content = $this->storage->readContent($removedPrincipalId, $resource->getLocalPath(), $resource->getLocalFileId());
-                    $written = $this->storage->createReplica(
-                        $newOwner,
-                        $resource->getFileName(),
-                        $this->topology->sanitizeSlug($resource->getOriginNodeUid()),
-                        $content,
+                    $written = self::runWithWriteEventsSuppressed(
+                        fn () => $this->storage->copyReplicaToUser(
+                            $removedPrincipalId,
+                            $resource->getLocalPath(),
+                            $resource->getLocalFileId(),
+                            $newOwner,
+                            $resource->getFileName(),
+                            $this->topology->sanitizeSlug($resource->getOriginNodeUid()),
+                        )
                     );
                     $this->storage->deleteFileForUser($removedPrincipalId, $resource->getLocalPath(), $resource->getLocalFileId());
 

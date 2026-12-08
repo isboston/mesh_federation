@@ -7,7 +7,7 @@ tags: [federation, nextcloud_app, user_guide, onlyoffice, documentation]
 # `Mesh Federation` User & Admin Guide
 
 > [!NOTE] Documentation Currency
-> This guide covers `mesh_federation` **`0.6.1`** on **Nextcloud 31**, **PHP 8.2/8.3**, **PostgreSQL 14+**, **Nginx**, and **OnlyOffice DocumentServer** (including `onlyoffice-documentserver-unlimited`). Keep this guide updated in lockstep with changes in `/code`.
+> This guide covers `mesh_federation` **`0.6.2`** on **Nextcloud 31**, **PHP 8.2/8.3**, **PostgreSQL 14+**, **Nginx**, and **OnlyOffice DocumentServer** (including `onlyoffice-documentserver-unlimited`). Keep this guide updated in lockstep with changes in `/code`.
 > Both the Nextcloud web UI and the built-in Documentation tab support instant **RU / EN** language switching in the top-right header.
 
 ---
@@ -153,7 +153,7 @@ Switch to **Documents & Sharing**.
 ![Documents & Sharing Tab](assets/01-resources-tab.png)
 
 ### 3.1. Publishing a File to Mesh Federation
-1. Under **Publish Local File to Mesh Federation**, select a local document (`.xlsx`, `.docx`, `.pptx`, `.csv`, etc.).
+1. Under **Publish Local File to Mesh Federation**, select any local file across your root folder or subfolders (use the filter box above the dropdown to narrow by folder path or filename). Both **OnlyOffice formats** (`.xlsx`, `.docx`, `.pptx`, `.csv`, `.ods`, `.odt`, `.odp`, etc.) and **arbitrary files** (`.zip`, `.pdf`, `.txt`, `.png`, `.tar.gz`, etc. up to 5 GB via streaming transfer) are supported.
 2. Choose a **Failover Policy**:
    - **`priority_quorum` (recommended for 3+ nodes):** switches Master only with majority quorum among reachable participants, preventing split-brain.
    - **`priority_auto`:** highest-priority reachable node takes over Master without strict quorum (best for 2 nodes; divergence creates conflict copies without overwriting).
@@ -169,7 +169,8 @@ Switch to **Documents & Sharing**.
    - **Node Failover Priority** (smaller integer = higher priority; origin defaults to `10`, peers commonly `20`, `30`, ...).
 3. Click **Send Invitation & Replica**. The remote node receives a replica in `/Federation/`, and matching users see a **`Federation`** folder in Nextcloud **Files**.
 
-### 3.3. Local Resharing, Unsharing & Resource Deletion
+### 3.3. Local Resharing, Updating Origin Files, Unsharing & Deletion
+- **Automatic update sync from Origin (`NodeWrittenEvent`):** When you overwrite or update a published file on its `Origin` server in Nextcloud **Files** or via WebDAV (for example uploading a newer `archive.zip`, `manual.pdf`, or editing `notes.txt`), `mesh_federation` verifies SHA-256, bumps `revision + 1`, and automatically distributes the update to all peers (files > 4 MiB transfer via zero-RAM S2S streaming pull).
 - **Local resharing on a peer node:** An admin on `Node-2` can share a received federated file with additional local users/groups either via **Share** in Mesh Federation or via Nextcloud's built-in **Files** Share dialog (`NextcloudShareListener` automatically syncs standard shares into `mf_shares` and pushes authorization to Active Master).
 - **Revoking individual shares (`×`):** Click `×` next to any user/group in **Access (Shares)** (or remove a standard share in Files). Access is revoked cluster-wide and the file disappears from that recipient's `/Federation/`; if zero shares remain on a recipient node, its local replica and resource row are removed completely.
 - **Removing a document from Mesh Federation:** Clicking **Delete** in Actions unpublishes the resource, revokes all shares, and removes peer replicas while preserving the original file on `Origin`. Deleting the original file inside **Files** on `Origin` automatically triggers `BeforeNodeDeletedEvent` to clean up all peer replicas.
@@ -186,7 +187,9 @@ Switch to **Documents & Sharing**.
 Short version: **standard personal files open on the site's local OnlyOffice; federated files always open on Active Master's OnlyOffice** (every site joins one shared DS session). A peer's local DS only serves federated files during read-only fallback or autonomous branching.
 
 1. **Standard (non-federated) files** continue using Nextcloud's built-in `onlyoffice` app as usual.
-2. **Federated files (`/Federation/`)** are intercepted in Files UI by `js/files-action.js`, redirecting to `/apps/mesh_federation/editor/{resourceUid}` backed by `OnlyofficeService::resolveSessionForUser`.
+2. **Federated files (`/Federation/`):**
+   - **OnlyOffice-editable formats** (`.xlsx`, `.docx`, `.pptx`, `.csv`, `.odt`, etc., flagged with badge `OnlyOffice`) are intercepted in Files UI by `js/files-action.js`, redirecting to `/apps/mesh_federation/editor/{resourceUid}` backed by `OnlyofficeService::resolveSessionForUser`.
+   - **Other formats (`File Sync` mode — `.pdf`, `.txt`, `.zip`, `.png`, etc.)** are **not intercepted**: clicking them in Nextcloud **Files -> `Federation`** opens Nextcloud's built-in PDF viewer, Text editor, image viewer, or file download directly. In the Mesh Federation dashboard, these rows provide **Download** (streamed zero-RAM `/api/v1/resources/{uid}/download`) and **Open in Files** actions.
 3. **`resolveSessionForUser` flow:**
    - **User on Master:** builds local config (`connection_mode = local`) pointing directly to Master's DS.
    - **User on Peer:** queries Master over Ed25519 S2S (`POST /s2s/v1/resources/{uid}/session`) as `node_uid:user_id`. Master issues the shared `document.key`, Master download URL, Master `callbackUrl`, and Master DS JWT. Browser connects in `direct` or `proxy` mode.

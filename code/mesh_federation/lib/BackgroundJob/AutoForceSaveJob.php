@@ -35,6 +35,9 @@ class AutoForceSaveJob extends TimedJob {
             if ($res->getState() !== Resource::STATE_EDITING) {
                 continue;
             }
+            if (!OnlyofficeService::isOnlyofficeSupported($res->getFileName())) {
+                continue;
+            }
             try {
                 $this->onlyoffice->triggerForceSave($res->getResourceUid());
             } catch (\Throwable) {

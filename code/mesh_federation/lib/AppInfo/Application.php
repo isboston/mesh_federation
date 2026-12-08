@@ -13,6 +13,7 @@ use OCP\AppFramework\Bootstrap\IBootContext;
 use OCP\AppFramework\Bootstrap\IBootstrap;
 use OCP\AppFramework\Bootstrap\IRegistrationContext;
 use OCP\Files\Events\Node\BeforeNodeDeletedEvent;
+use OCP\Files\Events\Node\NodeWrittenEvent;
 use OCP\IGroupManager;
 use OCP\INavigationManager;
 use OCP\IURLGenerator;
@@ -42,6 +43,10 @@ class Application extends App implements IBootstrap {
         );
         $context->registerEventListener(
             BeforeNodeDeletedEvent::class,
+            NextcloudFileListener::class
+        );
+        $context->registerEventListener(
+            NodeWrittenEvent::class,
             NextcloudFileListener::class
         );
     }

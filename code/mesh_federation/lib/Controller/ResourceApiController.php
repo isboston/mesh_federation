@@ -21,7 +21,9 @@ use OCA\MeshFederation\Service\TopologyService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
+use OCP\AppFramework\Http\DataDownloadResponse;
 use OCP\AppFramework\Http\DataResponse;
+use OCP\AppFramework\Http\StreamResponse;
 use OCP\IGroupManager;
 use OCP\IRequest;
 use OCP\IUserSession;
@@ -60,6 +62,7 @@ class ResourceApiController extends Controller {
                 continue;
             }
             $row = $res->toArray();
+            $row['onlyoffice_supported'] = OnlyofficeService::isOnlyofficeSupported($res->getFileName());
             $row['permissions'] = $perms;
             $row['peers'] = array_map(static fn (ResourcePeer $p) => $p->toArray(), $this->peerMapper->findByResource($res->getResourceUid()));
             $row['shares'] = array_map(static fn (Share $s) => $s->toArray(), $this->shareMapper->findByResource($res->getResourceUid()));
@@ -75,7 +78,8 @@ class ResourceApiController extends Controller {
             return new DataResponse(['error' => 'Unauthorized'], Http::STATUS_UNAUTHORIZED);
         }
         $path = (string)$this->request->getParam('path', '');
-        return new DataResponse(['files' => $this->storage->listUserSpreadsheetAndDocFiles($user->getUID(), $path)]);
+        $recursive = in_array(strtolower((string)$this->request->getParam('recursive', '0')), ['1', 'true', 'yes'], true);
+        return new DataResponse(['files' => $this->storage->listUserSpreadsheetAndDocFiles($user->getUID(), $path, $recursive)]);
     }
 
     public function publishFile(): DataResponse {
@@ -177,6 +181,31 @@ class ResourceApiController extends Controller {
     }
 
     #[NoAdminRequired]
+    public function downloadResource(string $resourceUid): StreamResponse|DataDownloadResponse|DataResponse {
+        $user = $this->userSession->getUser();
+        if ($user === null) {
+            return new DataResponse(['error' => 'Unauthorized'], Http::STATUS_UNAUTHORIZED);
+        }
+        $resource = $this->resourceMapper->findByUid($resourceUid);
+        if ($resource === null) {
+            return new DataResponse(['error' => 'Resource not found'], Http::STATUS_NOT_FOUND);
+        }
+
+        $localNode = $this->topology->getLocalNode();
+        $groupIds = $this->groupManager->getUserGroupIds($user);
+        $perms = $this->onlyoffice->resolveUserPermissions($resource, $localNode->getNodeUid(), $user->getUID(), $groupIds);
+        if (($perms & Share::PERM_READ) === 0) {
+            return new DataResponse(['error' => 'Permission denied'], Http::STATUS_FORBIDDEN);
+        }
+        if ($resource->getState() === Resource::STATE_SYNCING) {
+            return new DataResponse(['error' => 'Replica transfer is still in progress'], Http::STATUS_CONFLICT);
+        }
+
+        @set_time_limit(0);
+        return $this->storage->buildDownloadResponse($resource->getOwnerUser(), $resource->getLocalPath(), $resource->getLocalFileId());
+    }
+
+    #[NoAdminRequired]
     public function listFederatedFileMap(): DataResponse {
         $user = $this->userSession->getUser();
         if ($user === null) {
@@ -189,6 +218,9 @@ class ResourceApiController extends Controller {
         $byFileId = [];
         $byPath = [];
         foreach ($this->resourceMapper->findAll() as $res) {
+            if (!OnlyofficeService::isOnlyofficeSupported($res->getFileName())) {
+                continue;
+            }
             if ($this->onlyoffice->resolveUserPermissions($res, $localNode->getNodeUid(), $userId, $groupIds) === 0) {
                 continue;
             }
@@ -219,13 +251,20 @@ class ResourceApiController extends Controller {
 
         if ($fileId > 0) {
             $res = $this->resourceMapper->findByLocalFileId($fileId);
-            if ($res !== null && $this->onlyoffice->resolveUserPermissions($res, $localNode->getNodeUid(), $userId, $groupIds) > 0) {
+            if (
+                $res !== null
+                && OnlyofficeService::isOnlyofficeSupported($res->getFileName())
+                && $this->onlyoffice->resolveUserPermissions($res, $localNode->getNodeUid(), $userId, $groupIds) > 0
+            ) {
                 return new DataResponse(['federated' => true, 'resource_uid' => $res->getResourceUid()]);
             }
         }
 
         $base = basename($path);
         foreach ($this->resourceMapper->findAll() as $res) {
+            if (!OnlyofficeService::isOnlyofficeSupported($res->getFileName())) {
+                continue;
+            }
             if ($this->onlyoffice->resolveUserPermissions($res, $localNode->getNodeUid(), $userId, $groupIds) === 0) {
                 continue;
             }

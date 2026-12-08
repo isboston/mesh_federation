@@ -12,7 +12,7 @@ Features:
 - Revision-aware replication (epoch + revision + SHA-256) preventing version rollbacks.
 - Automatic and manual failover with split-brain protection.
     ]]></description>
-    <version>0.6.1</version>
+    <version>0.6.2</version>
     <licence>agpl</licence>
     <author>Mesh Federation Team</author>
     <namespace>MeshFederation</namespace>

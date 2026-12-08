@@ -44,6 +44,7 @@ class Resource extends Entity {
     public const FAILOVER_MANUAL = 'manual_branch';
 
     public const STATE_SYNCED = 'synced';
+    public const STATE_SYNCING = 'syncing';
     public const STATE_EDITING = 'editing';
     public const STATE_READONLY = 'readonly';
     public const STATE_CONFLICT = 'conflict';

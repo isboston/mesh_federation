@@ -9,6 +9,7 @@ use OCA\MeshFederation\Db\Link;
 use OCA\MeshFederation\Db\LinkMapper;
 use OCA\MeshFederation\Db\Node;
 use OCA\MeshFederation\Db\NodeMapper;
+use OCA\MeshFederation\Db\Resource;
 use OCA\MeshFederation\Db\ResourceMapper;
 use OCA\MeshFederation\Db\Share;
 use OCA\MeshFederation\Service\CryptoService;
@@ -24,6 +25,7 @@ use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
 use OCP\AppFramework\Http\Attribute\PublicPage;
 use OCP\AppFramework\Http\DataDownloadResponse;
 use OCP\AppFramework\Http\DataResponse;
+use OCP\AppFramework\Http\StreamResponse;
 use OCP\IGroupManager;
 use OCP\IRequest;
 use OCP\IUserManager;
@@ -173,7 +175,15 @@ class S2sController extends Controller {
         }
 
         $res = $this->replication->acceptShareInvite($sender->getNodeUid(), $payload);
-        return new DataResponse(['accepted' => true, 'resource' => $res->toArray()]);
+        $isPullQueued = $res->getState() === Resource::STATE_SYNCING;
+        if ($isPullQueued) {
+            $this->scheduleBackgroundQueueDrain();
+        }
+        return new DataResponse([
+            'accepted' => true,
+            'status' => $isPullQueued ? 'pull_queued' : 'applied',
+            'resource' => $res->toArray(),
+        ]);
     }
 
     #[PublicPage]
@@ -235,13 +245,34 @@ class S2sController extends Controller {
         }
 
         $result = $this->replication->applyIncomingReplication($sender->getNodeUid(), $resourceUid, $payload);
+        if (($result['status'] ?? '') === 'pull_queued') {
+            $this->scheduleBackgroundQueueDrain();
+        }
         return new DataResponse($result);
     }
 
     #[PublicPage]
     #[NoAdminRequired]
     #[NoCSRFRequired]
-    public function pullReplication(string $resourceUid): DataDownloadResponse|DataResponse {
+    public function receiveReplicationAck(string $resourceUid): DataResponse {
+        $raw = file_get_contents('php://input') ?: '{}';
+        $sender = $this->verifySignedCaller($raw);
+        if ($sender === null) {
+            return new DataResponse(['error' => 'Invalid S2S signature'], Http::STATUS_FORBIDDEN);
+        }
+
+        $payload = json_decode($raw, true);
+        if (!is_array($payload)) {
+            return new DataResponse(['error' => 'Invalid JSON'], Http::STATUS_BAD_REQUEST);
+        }
+
+        return new DataResponse($this->replication->recordPeerPullAck($sender->getNodeUid(), $resourceUid, $payload));
+    }
+
+    #[PublicPage]
+    #[NoAdminRequired]
+    #[NoCSRFRequired]
+    public function pullReplication(string $resourceUid): StreamResponse|DataDownloadResponse|DataResponse {
         $sender = $this->verifySignedCaller('');
         if ($sender === null) {
             return new DataResponse(['error' => 'Invalid S2S signature'], Http::STATUS_FORBIDDEN);
@@ -250,8 +281,24 @@ class S2sController extends Controller {
         if ($resource === null) {
             return new DataResponse(['error' => 'Resource not found'], Http::STATUS_NOT_FOUND);
         }
-        $content = $this->storage->readContent($resource->getOwnerUser(), $resource->getLocalPath(), $resource->getLocalFileId());
-        return new DataDownloadResponse($content, $resource->getFileName(), $resource->getMimeType());
+        @set_time_limit(0);
+        return $this->storage->buildDownloadResponse($resource->getOwnerUser(), $resource->getLocalPath(), $resource->getLocalFileId());
+    }
+
+    private function scheduleBackgroundQueueDrain(): void {
+        $replication = $this->replication;
+        register_shutdown_function(static function () use ($replication): void {
+            if (function_exists('fastcgi_finish_request')) {
+                @fastcgi_finish_request();
+            }
+            @ignore_user_abort(true);
+            @set_time_limit(0);
+            try {
+                $replication->processReplicationQueue(5);
+            } catch (\Throwable) {
+                // Retry continues via SyncQueueJob
+            }
+        });
     }
 
     #[PublicPage]
