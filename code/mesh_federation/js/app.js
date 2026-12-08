@@ -250,16 +250,27 @@
     function renderLocalFiles(files) {
         const sel = document.getElementById('mf-local-file-select');
         if (!sel) return;
-        const filtered = (files || []).filter((f) => !f.is_folder);
+        const prev = sel.value;
+        const filterEl = document.getElementById('mf-local-file-filter');
+        const q = filterEl ? filterEl.value.trim().toLowerCase() : '';
+        const filtered = (files || []).filter((f) => {
+            if (f.is_folder) return false;
+            if (!q) return true;
+            const hay = ((f.path || f.name || '') + '').toLowerCase();
+            return hay.includes(q);
+        });
         sel.innerHTML = filtered.map((f) => `<option value="${esc(f.id)}">${esc(f.path)} (${esc(f.size)} B)</option>`).join('')
             || `<option value="">${esc(t('no_root_files'))}</option>`;
+        if (prev && filtered.some((f) => String(f.id) === String(prev))) {
+            sel.value = prev;
+        }
     }
 
     async function loadLocalFiles() {
         const sel = document.getElementById('mf-local-file-select');
         if (!sel) return;
         try {
-            const data = await api('/api/v1/local-files');
+            const data = await api('/api/v1/local-files?recursive=1');
             localFilesCache = data.files || [];
             renderLocalFiles(localFilesCache);
         } catch (e) {
@@ -768,6 +779,13 @@
         if (failoverSel) {
             failoverSel.addEventListener('change', updateFailoverHint);
             updateFailoverHint();
+        }
+
+        const fileFilterEl = document.getElementById('mf-local-file-filter');
+        if (fileFilterEl) {
+            fileFilterEl.addEventListener('input', () => {
+                if (localFilesCache) renderLocalFiles(localFilesCache);
+            });
         }
 
         const sysCfgBtn = document.getElementById('mf-syscfg-check-btn');

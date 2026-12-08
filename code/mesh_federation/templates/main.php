@@ -30,6 +30,7 @@ style('mesh_federation', 'style');
             <div class="mf-grid-2">
                 <div class="mf-field">
                     <label for="mf-local-file-select" data-i18n="publish_file_label">File from your storage</label>
+                    <input type="search" id="mf-local-file-filter" data-i18n-placeholder="publish_file_filter_ph" placeholder="Filter by folder or filename..." autocomplete="off">
                     <select id="mf-local-file-select"></select>
                 </div>
                 <div class="mf-field">

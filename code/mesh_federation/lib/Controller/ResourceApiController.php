@@ -75,7 +75,8 @@ class ResourceApiController extends Controller {
             return new DataResponse(['error' => 'Unauthorized'], Http::STATUS_UNAUTHORIZED);
         }
         $path = (string)$this->request->getParam('path', '');
-        return new DataResponse(['files' => $this->storage->listUserSpreadsheetAndDocFiles($user->getUID(), $path)]);
+        $recursive = in_array(strtolower((string)$this->request->getParam('recursive', '0')), ['1', 'true', 'yes'], true);
+        return new DataResponse(['files' => $this->storage->listUserSpreadsheetAndDocFiles($user->getUID(), $path, $recursive)]);
     }
 
     public function publishFile(): DataResponse {

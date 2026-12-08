@@ -187,6 +187,15 @@ def main() -> int:
         path = next(r["local_path"] for r in replicas if r["resource_uid"] == uid)
         assert nc2.webdav_get(path) == (200, content), f"Replica overwritten at {path}"
 
+    # Verify recursive local-files listing surfaces nested folder files
+    rec_files = must_ok(*nc1.api("/api/v1/local-files?recursive=1"), "recursive local-files").get("files", [])
+    expected_nested_paths = {f"/mesh_collision_{ts}_{i}/{filename}" for i in range(3)}
+    found_paths = {f.get("path") for f in rec_files}
+    assert expected_nested_paths.issubset(found_paths), f"Missing nested files in recursive listing: {expected_nested_paths - found_paths}"
+    assert all(not f.get("is_folder") for f in rec_files), "Recursive local-files should only return files"
+    assert not any((f.get("path") or "").startswith("/Federation/") for f in rec_files), "Recursive local-files must skip /Federation replicas"
+    print("Recursive local-files listing verified across subfolders!")
+
     # ------------------------------------------------------------------
     # SCENARIO 1: manual_branch + Master outage -> Read-Only fallback
     # ------------------------------------------------------------------
