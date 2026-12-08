@@ -5,7 +5,7 @@
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](LICENSE)
 [![Nextcloud](https://img.shields.io/badge/Nextcloud-31-0082c9.svg)](https://nextcloud.com/)
 [![PHP](https://img.shields.io/badge/PHP-8.2%20%2F%208.3-777bb4.svg)](https://www.php.net/)
-[![Version](https://img.shields.io/badge/version-0.6.1-green.svg)](code/mesh_federation/appinfo/info.xml)
+[![Version](https://img.shields.io/badge/version-0.6.2-green.svg)](code/mesh_federation/appinfo/info.xml)
 
 ---
 
@@ -41,7 +41,8 @@ Every collaborator across $N$ independent Nextcloud sites joins the **exact same
   - `priority_quorum` ($\lfloor K/2 \rfloor + 1$ quorum with automatic `Read-Only Fallback` for isolated minorities),
   - `priority_auto` (fast priority takeover),
   - `manual_branch` (`Read-Only Fallback` on local DS until an admin/user forks an autonomous local branch).
-- **Native Nextcloud Integration:** Automatic `/Federation/` folder provisioning, transparent file-click interception (`files-action.js`), bi-directional share & unshare sync (`NextcloudShareListener`), and deletion cleanup (`BeforeNodeDeletedEvent`).
+- **Arbitrary File Sync & Streaming Multi-GB Transfers (up to 5 GB+):** Share any Nextcloud file format (`.zip`, `.pdf`, `.txt`, `.png`, etc.) alongside collaborative OnlyOffice documents. Office files co-edit in OnlyOffice; `.pdf`, `.txt`, archives, and images open with Nextcloud's built-in viewer/download (`File Sync` mode) with **automatic Origin update propagation (`NodeWrittenEvent`)** and **zero-RAM streaming S2S pull (`StreamResponse` + temp-file sink)** for large files (> 4 MiB).
+- **Native Nextcloud Integration:** Recursive storage file picker with live path filter across subfolders, automatic `/Federation/` folder provisioning, transparent file-click interception (`files-action.js`) for OnlyOffice formats, bi-directional share & unshare sync (`NextcloudShareListener`), and deletion cleanup (`BeforeNodeDeletedEvent`).
 - **Air-Gapped Ready & Internal CA Support:** Zero external CDN/npm/composer dependencies; supports private root `ca.crt` trust (OS + `occ security:certificates:import` + DS container mount) as well as per-node `--allow-insecure-tls` and `--ds-jwt-enabled` toggles.
 - **Bilingual UI & Docs (`EN | RU`):** Instant `EN | RU` language switcher in the header (persisted in `localStorage`, defaulting to Nextcloud/browser locale) covering both the dashboard, OnlyOffice editor status bar, and built-in documentation reader.
 
@@ -99,7 +100,7 @@ For Windows hosts using VirtualBox, see `code/dev-cluster/vm/provision_vm.py` in
 python code/build_package.py
 
 # Deploy archive on each Nextcloud VM
-sudo tar -xzf mesh_federation-0.6.1.tar.gz -C /var/www/nextcloud/custom_apps/
+sudo tar -xzf mesh_federation-0.6.2.tar.gz -C /var/www/nextcloud/custom_apps/
 sudo chown -R www-data:www-data /var/www/nextcloud/custom_apps/mesh_federation
 sudo -u www-data php /var/www/nextcloud/occ app:enable mesh_federation
 sudo -u www-data php /var/www/nextcloud/occ upgrade

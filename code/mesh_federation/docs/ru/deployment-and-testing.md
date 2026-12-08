@@ -236,6 +236,7 @@ curl -s http://localhost:9082/mf-ds-proxy/<UID1>/healthcheck   # ожидает�
 ### Что уже оптимизировано в `mesh_federation`
 - **Nginx Upstream Keepalive (`NginxConfigService`):** для каждого DS создаётся `upstream mf_ds_<slug>` с `keepalive 64` и `proxy_set_header Connection $mf_proxy_connection` (пустой строкой для HTTP и `upgrade` для WebSocket), что убирает лишние TCP/TLS handshake при массовом открытии редактора.
 - **Неблокирующий callback (`OnlyofficeService::handleCallback`):** при наличии `fastcgi_finish_request()` ответ `{"error":0}` отдаётся DocumentServer сразу после постановки задач в `mf_sync_queue`, а рассылка файла пирам выполняется уже после закрытия HTTP-соединения.
+- **Потоковая передача крупных файлов (до 5 ГБ+ без загрузки в RAM):** файлы размером более 4 МБ автоматически передаются по протоколу `transfer_mode: "pull"` (`S2sClient::downloadToTempFile` через `'sink'` на диск + `StorageService::buildDownloadResponse` через `StreamResponse` с заголовком `X-Accel-Buffering: no`), с проверкой `hash_file('sha256')`. Для работы с архивами до 5 ГБ в продакшене задайте в Nginx `client_max_body_size 10G;` (для WebDAV PUT), в PHP-FPM — `request_terminate_timeout = 3600s`, и убедитесь, что в `/tmp` (`sys_temp_dir`) на узлах-получателях достаточно свободного места под временный файл реплики.
 - **Снижение нагрузки на БД (`CryptoService::consumeNonce`):** очистка устаревших одноразовых nonce выполняется вероятностно (`1/50` запросов), а не на каждый S2S-вызов.
 
 ### Обязательный тюнинг серверов

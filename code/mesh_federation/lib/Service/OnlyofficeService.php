@@ -17,6 +17,17 @@ use OCP\IDBConnection;
 use RuntimeException;
 
 class OnlyofficeService {
+    public const SUPPORTED_EXTENSIONS = [
+        'xlsx', 'xls', 'xlsm', 'xlt', 'xltx', 'xltm', 'ods', 'ots', 'fods', 'csv',
+        'docx', 'doc', 'docm', 'dot', 'dotx', 'dotm', 'odt', 'ott', 'fodt', 'rtf',
+        'pptx', 'ppt', 'pptm', 'pot', 'potx', 'pps', 'ppsx', 'odp', 'otp', 'fodp',
+    ];
+
+    public static function isOnlyofficeSupported(string $fileName): bool {
+        $ext = strtolower(pathinfo($fileName, PATHINFO_EXTENSION));
+        return $ext !== '' && in_array($ext, self::SUPPORTED_EXTENSIONS, true);
+    }
+
     public function __construct(
         private IDBConnection $db,
         private IClientService $httpClient,
@@ -49,6 +60,27 @@ class OnlyofficeService {
         }
         $canWrite = ($permissions & Share::PERM_WRITE) === Share::PERM_WRITE
             && $resource->getState() !== Resource::STATE_READONLY;
+
+        if (!self::isOnlyofficeSupported($resource->getFileName())) {
+            $masterNode = $this->nodeMapper->findByUid($resource->getActiveMasterUid());
+            $fileSize = null;
+            try {
+                $meta = $this->storage->getFileMetaForUser($resource->getOwnerUser(), $resource->getLocalPath(), $resource->getLocalFileId());
+                $fileSize = (int)$meta['size'];
+            } catch (\Throwable) {
+                // Local replica might not exist yet while syncing
+            }
+            return [
+                'status' => 'file_sync',
+                'onlyoffice_supported' => false,
+                'connection_mode' => 'file_sync',
+                'file_size' => $fileSize,
+                'download_url' => '/index.php/apps/mesh_federation/api/v1/resources/' . $resourceUid . '/download',
+                'resource' => $resource->toArray(),
+                'master_node' => $masterNode?->toPublicArray(),
+                'local_node' => $localNode->toPublicArray(),
+            ];
+        }
 
         $activeMasterUid = $resource->getActiveMasterUid();
 
@@ -332,7 +364,9 @@ class OnlyofficeService {
                 }
 
                 if (!hash_equals($fresh->getContentHash(), $hash)) {
-                    $written = $this->storage->writeOrCreateFile($fresh->getOwnerUser(), $fresh->getLocalPath(), $binary);
+                    $written = ReplicationService::runWithWriteEventsSuppressed(
+                        fn () => $this->storage->writeOrCreateFile($fresh->getOwnerUser(), $fresh->getLocalPath(), $binary)
+                    );
                     $fresh->setLocalFileId($written['file_id']);
                     $fresh->setRevision($fresh->getRevision() + 1);
                     $fresh->setContentHash($hash);
