@@ -10,12 +10,13 @@ use OCA\MeshFederation\Service\TopologyService;
 use OCP\EventDispatcher\Event;
 use OCP\EventDispatcher\IEventListener;
 use OCP\Files\Events\Node\BeforeNodeDeletedEvent;
+use OCP\Files\Events\Node\NodeWrittenEvent;
 use OCP\Files\File;
 
 /**
- * Cleans up federated resources from mf_resources (and peers) when the source file is deleted in Nextcloud Files.
+ * Syncs source file deletions and direct local file updates in Nextcloud Files with Mesh Federation.
  *
- * @implements IEventListener<BeforeNodeDeletedEvent>
+ * @implements IEventListener<BeforeNodeDeletedEvent|NodeWrittenEvent>
  */
 class NextcloudFileListener implements IEventListener {
     public function __construct(
@@ -25,9 +26,13 @@ class NextcloudFileListener implements IEventListener {
     ) {}
 
     public function handle(Event $event): void {
-        if (!($event instanceof BeforeNodeDeletedEvent)) {
+        if ($event instanceof NodeWrittenEvent && ReplicationService::isSuppressingFileWriteEvents()) {
             return;
         }
+        if (!($event instanceof BeforeNodeDeletedEvent) && !($event instanceof NodeWrittenEvent)) {
+            return;
+        }
+
         $node = $event->getNode();
         if (!($node instanceof File)) {
             return;
@@ -48,12 +53,16 @@ class NextcloudFileListener implements IEventListener {
         }
 
         try {
-            $localNode = $this->topology->getLocalNode();
-            if ($resource->getOriginNodeUid() === $localNode->getNodeUid()) {
-                $this->replication->deleteResource($resource->getResourceUid(), $resource->getOwnerUser(), true);
+            if ($event instanceof BeforeNodeDeletedEvent) {
+                $localNode = $this->topology->getLocalNode();
+                if ($resource->getOriginNodeUid() === $localNode->getNodeUid()) {
+                    $this->replication->deleteResource($resource->getResourceUid(), $resource->getOwnerUser(), true);
+                }
+            } else {
+                $this->replication->handleLocalFileUpdated($resource, $node);
             }
         } catch (\Throwable) {
-            // Never block standard file deletion
+            // Never block standard Nextcloud file operations
         }
     }
 }

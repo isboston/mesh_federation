@@ -215,6 +215,7 @@ When ~100 users per site collaborate on a single spreadsheet (e.g., 300–500 to
 ### Built-in Optimizations in `mesh_federation`
 - **Nginx Upstream Keepalive (`NginxConfigService`):** Generates `upstream mf_ds_<slug>` with `keepalive 64` and `proxy_set_header Connection $mf_proxy_connection` (empty string for HTTP, `upgrade` for WebSocket), eliminating redundant TCP/TLS handshakes on editor bursts.
 - **Non-blocking Callback (`OnlyofficeService::handleCallback`):** Calls `fastcgi_finish_request()` when available to return `{"error":0}` to DocumentServer immediately after queuing `mf_sync_queue`, performing peer replication asynchronously after closing the HTTP connection.
+- **Zero-RAM Streaming for Large Archives (up to 5 GB+):** Files larger than 4 MiB switch automatically to `transfer_mode: "pull"` (`S2sClient::downloadToTempFile` via `'sink'` + `StorageService::buildDownloadResponse` using `StreamResponse` and `X-Accel-Buffering: no`), verifying `SHA-256` with `hash_file()` without loading multi-GB files into PHP memory. For 5 GB archives in production, set Nginx `client_max_body_size 10G;` (for single WebDAV PUTs), PHP-FPM `request_terminate_timeout = 3600s`, and ensure `/tmp` (`sys_temp_dir`) has free disk space >= largest archive size on peer VMs.
 - **Reduced DB Write Churn (`CryptoService::consumeNonce`):** Prunes expired nonces probabilistically (`1/50` requests) instead of executing deletes on every S2S call.
 
 ### Required Server Tuning

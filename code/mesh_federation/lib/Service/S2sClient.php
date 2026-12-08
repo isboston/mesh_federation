@@ -108,6 +108,44 @@ class S2sClient {
     }
 
     /**
+     * Stream a remote file from a peer directly to a temporary file on disk without loading it into PHP memory.
+     */
+    public function downloadToTempFile(Node $targetNode, string $relativePath, int $timeout = 3600): string {
+        $localNode = $this->nodeMapper->findLocal();
+        if ($localNode === null) {
+            throw new RuntimeException('Local node is not initialized.');
+        }
+
+        $baseUrl = rtrim($targetNode->getBaseUrl(), '/');
+        $fullPath = '/index.php/apps/mesh_federation' . $relativePath;
+        $url = $baseUrl . $fullPath;
+
+        $tmpPath = tempnam(sys_get_temp_dir(), 'mf_pull_');
+        if ($tmpPath === false) {
+            throw new RuntimeException('Failed to allocate temporary file for streaming transfer.');
+        }
+
+        $signHeaders = $this->crypto->signS2sRequest($localNode->getNodeUid(), 'GET', $fullPath, '');
+        $client = $this->clientService->newClient();
+        try {
+            $response = $client->get($url, [
+                'headers' => $signHeaders,
+                'sink' => $tmpPath,
+                'timeout' => $timeout,
+                'connect_timeout' => 10,
+                'verify' => !$this->crypto->isAllowInsecureTls(),
+            ]);
+            if ($response->getStatusCode() >= 400) {
+                throw new RuntimeException('Failed to stream binary from peer: HTTP ' . $response->getStatusCode());
+            }
+            return $tmpPath;
+        } catch (\Throwable $e) {
+            @unlink($tmpPath);
+            throw $e;
+        }
+    }
+
+    /**
      * Unsigned bootstrap handshake (protected by target bootstrap token).
      */
     public function sendHandshake(string $targetBaseUrl, array $payload, int $timeout = 8): array {

@@ -286,7 +286,13 @@
             topologyCache.nodes.forEach((n) => { nodeNameByUid[n.node_uid] = n.display_name; });
         }
         tbody.innerHTML = (list || []).map((r) => {
+            const isOffice = r.onlyoffice_supported !== false;
             const editorHref = url('/editor/' + encodeURIComponent(r.resource_uid));
+            const downloadHref = url('/api/v1/resources/' + encodeURIComponent(r.resource_uid) + '/download');
+            const localPath = String(r.local_path || '/');
+            const parentDir = localPath.includes('/') ? (localPath.slice(0, localPath.lastIndexOf('/')) || '/') : '/';
+            const filesBase = window.OC && OC.generateUrl ? OC.generateUrl('/apps/files/files') : '/index.php/apps/files/files';
+            const filesHref = filesBase + '?dir=' + encodeURIComponent(parentDir);
             const masterName = nodeNameByUid[r.active_master_uid];
             const masterLabel = masterName
                 ? `<strong>${esc(masterName)}</strong><br><code title="${esc(r.active_master_uid)}">${esc(r.active_master_uid.slice(0, 8))}…</code>`
@@ -299,15 +305,20 @@
                     <button type="button" class="mf-del-share-btn" data-uid="${esc(r.resource_uid)}" data-share-id="${esc(s.id)}" title="${esc(t('del_share_title'))}">×</button>
                 </span>`;
             }).join('') || `<span style="opacity:0.65;">${esc(t('no_shares'))}</span>`;
+            const typeBadge = `<span class="mf-badge ${isOffice ? 'type-oo' : 'type-sync'}">${esc(t(isOffice ? 'mode_onlyoffice' : 'mode_file_sync'))}</span>`;
+            const primaryAction = isOffice
+                ? `<a class="mf-btn primary" href="${esc(editorHref)}" data-tip="${esc(t('btn_open_oo_tip'))}">${esc(t('btn_open_oo'))}</a>`
+                : `<a class="mf-btn primary" href="${esc(downloadHref)}" data-tip="${esc(t('btn_download_tip'))}">${esc(t('btn_download'))}</a>
+                   <a class="mf-btn" href="${esc(filesHref)}" data-tip="${esc(t('btn_open_files_tip'))}">${esc(t('btn_open_files'))}</a>`;
             return `<tr>
-                <td><strong>${esc(r.file_name)}</strong><br><small>${esc(r.local_path)}</small></td>
+                <td><strong>${esc(r.file_name)}</strong> ${typeBadge}<br><small>${esc(r.local_path)}</small></td>
                 <td>${masterLabel}</td>
                 <td>e${esc(r.epoch)} / r${esc(r.revision)}</td>
                 <td><span class="mf-badge ${esc(r.state)}">${esc(r.state)}</span></td>
                 <td><div class="mf-shares-list">${sharesHtml}</div></td>
                 <td>
                     <div class="mf-actions">
-                        <a class="mf-btn primary" href="${esc(editorHref)}" data-tip="${esc(t('btn_open_oo_tip'))}">${esc(t('btn_open_oo'))}</a>
+                        ${primaryAction}
                         <button type="button" class="mf-btn mf-open-share-btn" data-uid="${esc(r.resource_uid)}" data-name="${esc(r.file_name)}" data-tip="${esc(t('btn_share_tip'))}">${esc(t('btn_share'))}</button>
                         <button type="button" class="mf-btn mf-failover-btn" data-uid="${esc(r.resource_uid)}" data-tip="${esc(t('btn_failover_tip'))}">${esc(t('btn_failover'))}</button>
                         <button type="button" class="mf-btn danger mf-del-resource-btn" data-uid="${esc(r.resource_uid)}" data-name="${esc(r.file_name)}" data-tip="${esc(t('btn_delete_tip'))}">${esc(t('btn_delete'))}</button>
