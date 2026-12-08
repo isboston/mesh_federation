@@ -227,12 +227,6 @@ class ReplicationService {
 
         $shares = $payload['shares'] ?? [];
         $localAssignee = $this->resolveLocalOwnerForShares($shares, $localNode->getNodeUid());
-        $baseName = basename((string)$resData['file_name']);
-        $targetPath = '/Federation/' . $baseName;
-        if ($this->storage->fileExistsForUser($localAssignee, $targetPath)) {
-            $originSlug = $this->topology->sanitizeSlug((string)($resData['origin_node_uid'] ?? 'origin'));
-            $targetPath = '/Federation/' . $originSlug . '-' . $baseName;
-        }
 
         $this->db->beginTransaction();
         try {
@@ -241,7 +235,12 @@ class ReplicationService {
                 if ($metadataOnly) {
                     throw new RuntimeException('Cannot accept metadata_only invite for unknown resource: ' . $resourceUid);
                 }
-                $written = $this->storage->writeOrCreateFile($localAssignee, $targetPath, (string)$content);
+                $written = $this->storage->createReplica(
+                    $localAssignee,
+                    (string)$resData['file_name'],
+                    $this->topology->sanitizeSlug((string)($resData['origin_node_uid'] ?? 'origin')),
+                    (string)$content,
+                );
                 $res = new Resource();
                 $res->setResourceUid($resourceUid);
                 $res->setOwnerUser($localAssignee);
@@ -376,7 +375,7 @@ class ReplicationService {
                 }
 
                 $content = $this->storage->readContent($resource->getOwnerUser(), $resource->getLocalPath(), $resource->getLocalFileId());
-                $this->s2sClient->requestJson($targetNode, 'POST', '/s2s/v1/resources/' . $resource->getResourceUid() . '/replicate', [
+                $reply = $this->s2sClient->requestJson($targetNode, 'POST', '/s2s/v1/resources/' . $resource->getResourceUid() . '/replicate', [
                     'active_master_uid' => $resource->getActiveMasterUid(),
                     'epoch' => $resource->getEpoch(),
                     'revision' => $resource->getRevision(),
@@ -384,6 +383,20 @@ class ReplicationService {
                     'content_hash' => $resource->getContentHash(),
                     'content_b64' => base64_encode($content),
                 ], 15);
+
+                $status = $reply['status'] ?? null;
+                if (in_array($status, ['rejected_stale', 'conflict_saved', 'conflict_with_autonomous'], true)) {
+                    // This version was refused. Replaying a conflict can create another conflict copy.
+                    $this->auditLog->append($resource->getResourceUid(), 'replication_refused', $targetNode->getNodeUid(), 'system', [
+                        'status' => $status, 'epoch' => $resource->getEpoch(), 'revision' => $resource->getRevision(),
+                    ]);
+                    $this->syncQueueMapper->delete($item);
+                    $stats['failed']++;
+                    continue;
+                }
+                if (!in_array($status, ['applied', 'already_up_to_date'], true)) {
+                    throw new RuntimeException('Peer did not acknowledge replication.');
+                }
 
                 $rp = $this->peerMapper->findOne($resource->getResourceUid(), $targetNode->getNodeUid());
                 if ($rp !== null) {
@@ -874,13 +887,12 @@ class ReplicationService {
             if ($newOwner !== $removedPrincipalId) {
                 try {
                     $content = $this->storage->readContent($removedPrincipalId, $resource->getLocalPath(), $resource->getLocalFileId());
-                    $baseName = basename($resource->getFileName());
-                    $newPath = '/Federation/' . $baseName;
-                    if ($this->storage->fileExistsForUser($newOwner, $newPath)) {
-                        $originSlug = $this->topology->sanitizeSlug($resource->getOriginNodeUid());
-                        $newPath = '/Federation/' . $originSlug . '-' . $baseName;
-                    }
-                    $written = $this->storage->writeOrCreateFile($newOwner, $newPath, $content);
+                    $written = $this->storage->createReplica(
+                        $newOwner,
+                        $resource->getFileName(),
+                        $this->topology->sanitizeSlug($resource->getOriginNodeUid()),
+                        $content,
+                    );
                     $this->storage->deleteFileForUser($removedPrincipalId, $resource->getLocalPath(), $resource->getLocalFileId());
 
                     $resource->setOwnerUser($newOwner);

@@ -100,7 +100,7 @@ tags: [federation, nextcloud_app, architecture, specification, onlyoffice, mesh]
 
 ---
 
-## 5. Реализованные этапы в `/code` (актуально на `0.5.2`)
+## 5. Реализованные этапы в `/code` (актуально на `0.6.1`)
 - **Этап 1:** Каркас Nextcloud-приложения (`code/mesh_federation`) + локальный многоузловой стенд на Docker (`code/dev-cluster`: $N$ узлов Nextcloud + PostgreSQL + Redis + OnlyOffice DS + Nginx) и скрипт развёртывания ВМ в VirtualBox (`code/dev-cluster/vm/provision_vm.py`).
 - **Этап 2:** Криптография S2S (Ed25519), реестр узлов и произвольных связей (`mf_nodes`, `mf_links`), CLI (`occ mesh:*`), Admin UI и автоматизация Nginx (`mf-nginx-apply`, `install-nginx-helper.sh`, `mf-elevate.py`, `occ mesh:nginx:apply`).
 - **Этап 3:** Реестр федеративных ресурсов (`mf_resources`), гранулярный шаринг с синхронизацией стандартных шар Nextcloud (`NextcloudShareListener`), удаление шар и ресурсов (`BeforeNodeDeletedEvent`) и репликация с защитой от отката (`epoch`/`revision`/`sha256`).

@@ -9,11 +9,13 @@ use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
 use OCP\Files\Node;
 use OCP\Files\NotFoundException;
+use OCP\Lock\ILockingProvider;
 use RuntimeException;
 
 class StorageService {
     public function __construct(
         private IRootFolder $rootFolder,
+        private ILockingProvider $lockingProvider,
     ) {}
 
     public function getRelativePathForUser(string $userId, File $file): string {
@@ -93,6 +95,28 @@ class StorageService {
             'path' => '/' . $clean,
             'mime_type' => $file->getMimeType(),
         ];
+    }
+
+    public function createReplica(string $userId, string $fileName, string $originSlug, string $content): array {
+        // Serialize replica allocations for this user's Federation directory.
+        $lock = 'mesh_federation/replicas/' . hash('sha256', $userId);
+        $this->lockingProvider->acquireLock($lock, ILockingProvider::LOCK_EXCLUSIVE);
+        try {
+            $folder = $this->ensureUserFolder($userId, 'Federation');
+            $name = basename($fileName);
+            if ($folder->nodeExists($name)) {
+                $name = $folder->getNonExistingName($originSlug . '-' . $name);
+            }
+            $file = $folder->newFile($name, $content);
+            return [
+                'file_id' => (int)$file->getId(),
+                'sha256' => hash('sha256', $content),
+                'path' => '/Federation/' . $name,
+                'mime_type' => $file->getMimeType(),
+            ];
+        } finally {
+            $this->lockingProvider->releaseLock($lock, ILockingProvider::LOCK_EXCLUSIVE);
+        }
     }
 
     public function createConflictCopy(string $userId, string $originalPath, string $actorNodeUid, string $content): string {

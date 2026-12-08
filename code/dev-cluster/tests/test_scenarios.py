@@ -160,6 +160,33 @@ def main() -> int:
 
     ts = int(time.time())
 
+    # Three files from the same origin exhaust both the plain and origin-prefixed names.
+    filename = f"same_name_{ts}.csv"
+    expected = {}
+    for i in range(3):
+        source_dir = f"mesh_collision_{ts}_{i}"
+        request = urllib.request.Request(
+            f"{nc1.base_url}/remote.php/dav/files/{nc1.user}/{source_dir}",
+            method="MKCOL", headers={"Authorization": nc1.auth_header},
+        )
+        with urllib.request.urlopen(request, timeout=15) as response:
+            assert response.status == 201
+        content = f"item,qty\nserver,{i}\n".encode()
+        nc1.webdav_put(f"{source_dir}/{filename}", content)
+        files = must_ok(*nc1.api(f"/api/v1/local-files?path={source_dir}"), "list source files")
+        file_id = next(f["id"] for f in files["files"] if f["name"] == filename)
+        published = must_ok(*nc1.api("/api/v1/resources/publish", "POST", {"file_id": file_id}), "publish")
+        uid = published["resource"]["resource_uid"]
+        must_ok(*nc1.api(f"/api/v1/resources/{uid}/share", "POST", {
+            "target_node_uid": n2_uid, "principal_type": "user", "principal_id": "admin",
+        }), "share same-named file")
+        expected[uid] = content
+
+    replicas = must_ok(*nc2.api("/api/v1/resources"), "list replicas")["resources"]
+    for uid, content in expected.items():
+        path = next(r["local_path"] for r in replicas if r["resource_uid"] == uid)
+        assert nc2.webdav_get(path) == (200, content), f"Replica overwritten at {path}"
+
     # ------------------------------------------------------------------
     # SCENARIO 1: manual_branch + Master outage -> Read-Only fallback
     # ------------------------------------------------------------------

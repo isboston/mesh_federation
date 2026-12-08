@@ -100,7 +100,7 @@ Table prefix: `oc_mf_*`:
 
 ---
 
-## 5. Implemented Stages in `/code` (Current as of `0.6.0`)
+## 5. Implemented Stages in `/code` (Current as of `0.6.1`)
 - **Stage 1:** Nextcloud app skeleton (`code/mesh_federation`) + local multi-node Docker testbed (`code/dev-cluster`: $N$ nodes of Nextcloud + PostgreSQL + Redis + OnlyOffice DS + Nginx) and VirtualBox provisioning script (`code/dev-cluster/vm/provision_vm.py`).
 - **Stage 2:** S2S cryptography (Ed25519), node and arbitrary link graph registry (`mf_nodes`, `mf_links`), CLI (`occ mesh:*`), Admin UI, and Nginx automation (`mf-nginx-apply`, `install-nginx-helper.sh`, `mf-elevate.py`, `occ mesh:nginx:apply`).
 - **Stage 3:** Federated resource registry (`mf_resources`), granular sharing with Nextcloud share sync (`NextcloudShareListener`), unshare & deletion sync (`BeforeNodeDeletedEvent`), and anti-rollback replication (`epoch`/`revision`/`sha256`).
