@@ -7,7 +7,7 @@ tags: [federation, nextcloud_app, user_guide, onlyoffice, documentation]
 # Руководство по использованию приложения `Mesh Federation`
 
 > [!NOTE] Актуальность документации
-> Документ описывает текущую версию приложения `mesh_federation` (`0.6.0`) для **Nextcloud 31**, **PHP 8.2/8.3**, **PostgreSQL 14+**, **Nginx** и **OnlyOffice DocumentServer** (включая `onlyoffice-documentserver-unlimited`). При обновлении функций, UI или CLI-команд приложения это руководство должно обновляться синхронно с кодом в `/code`.
+> Документ описывает текущую версию приложения `mesh_federation` (`0.6.1`) для **Nextcloud 31**, **PHP 8.2/8.3**, **PostgreSQL 14+**, **Nginx** и **OnlyOffice DocumentServer** (включая `onlyoffice-documentserver-unlimited`). При обновлении функций, UI или CLI-команд приложения это руководство должно обновляться синхронно с кодом в `/code`.
 > Интерфейс и встроенная документация поддерживают переключение языка **RU / EN** в правом верхнем углу.
 
 ---

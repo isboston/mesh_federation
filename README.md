@@ -5,7 +5,7 @@
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](LICENSE)
 [![Nextcloud](https://img.shields.io/badge/Nextcloud-31-0082c9.svg)](https://nextcloud.com/)
 [![PHP](https://img.shields.io/badge/PHP-8.2%20%2F%208.3-777bb4.svg)](https://www.php.net/)
-[![Version](https://img.shields.io/badge/version-0.6.0-green.svg)](code/mesh_federation/appinfo/info.xml)
+[![Version](https://img.shields.io/badge/version-0.6.1-green.svg)](code/mesh_federation/appinfo/info.xml)
 
 ---
 
@@ -99,7 +99,7 @@ For Windows hosts using VirtualBox, see `code/dev-cluster/vm/provision_vm.py` in
 python code/build_package.py
 
 # Deploy archive on each Nextcloud VM
-sudo tar -xzf mesh_federation-0.6.0.tar.gz -C /var/www/nextcloud/custom_apps/
+sudo tar -xzf mesh_federation-0.6.1.tar.gz -C /var/www/nextcloud/custom_apps/
 sudo chown -R www-data:www-data /var/www/nextcloud/custom_apps/mesh_federation
 sudo -u www-data php /var/www/nextcloud/occ app:enable mesh_federation
 sudo -u www-data php /var/www/nextcloud/occ upgrade
