@@ -136,10 +136,10 @@ This repository follows a three-branch Git workflow (`main` and `release` are pr
 
 ## License & Attribution
 
-Copyright © 2026 [razkkman](https://github.com/razkkman) — Original repository: [github.com/razkkman/mesh_federation](https://github.com/razkkman/mesh_federation).
+Copyright © 2026 [razkkman](https://github.com/razkkman) — Upstream repository: [github.com/razkkman/mesh_federation](https://github.com/razkkman/mesh_federation).
 
-This project is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** with additional author attribution terms under **Section 7(b)** — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+This project is licensed under the **GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)** with an additional attribution notice pursuant to **Section 7(b)** — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
-If you fork, customize, or redistribute this project (including deploying a modified version over a network per AGPL-3.0 Section 13), you must:
-- Keep all copyright notices, [LICENSE](LICENSE), and [NOTICE](NOTICE) intact, including attribution and link to [razkkman/mesh_federation](https://github.com/razkkman/mesh_federation).
-- Clearly mark your modifications and make the modified source code available under AGPL-3.0.
+In accordance with AGPLv3 Sections 4, 5, 7(b), and 13, all copies, modifications, derivative works, and networked deployments must:
+- Keep [LICENSE](LICENSE), [NOTICE](NOTICE), and the `SPDX-FileCopyrightText` / `SPDX-License-Identifier` headers in source files intact.
+- Prominently mark any modifications made to the files (author and date) and make the corresponding modified source code available under AGPLv3.
