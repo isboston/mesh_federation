@@ -134,6 +134,12 @@ This repository follows a three-branch Git workflow (`main` and `release` are pr
 
 ---
 
-## License
+## License & Attribution
 
-This project is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE).
+Copyright © 2026 [razkkman](https://github.com/razkkman) — Original repository: [github.com/razkkman/mesh_federation](https://github.com/razkkman/mesh_federation).
+
+This project is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** with additional author attribution terms under **Section 7(b)** — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+If you fork, customize, or redistribute this project (including deploying a modified version over a network per AGPL-3.0 Section 13), you must:
+- Keep all copyright notices, [LICENSE](LICENSE), and [NOTICE](NOTICE) intact, including attribution and link to [razkkman/mesh_federation](https://github.com/razkkman/mesh_federation).
+- Clearly mark your modifications and make the modified source code available under AGPL-3.0.
