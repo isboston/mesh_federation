@@ -1,4 +1,8 @@
 <?php
+/**
+ * SPDX-FileCopyrightText: 2026 razkkman (https://github.com/razkkman/mesh_federation)
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
 script('mesh_federation', 'i18n');
 script('mesh_federation', 'editor');
 style('mesh_federation', 'style');

@@ -1,3 +1,8 @@
+/**
+ * SPDX-FileCopyrightText: 2026 razkkman (https://github.com/razkkman/mesh_federation)
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
 (() => {
     'use strict';
 
