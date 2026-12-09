@@ -14,7 +14,9 @@ Features:
     ]]></description>
     <version>0.6.2</version>
     <licence>agpl</licence>
-    <author>Mesh Federation Team</author>
+    <author homepage="https://github.com/razkkman">razkkman</author>
+    <website>https://github.com/razkkman/mesh_federation</website>
+    <bugs>https://github.com/razkkman/mesh_federation/issues</bugs>
     <namespace>MeshFederation</namespace>
     <category>files</category>
     <dependencies>

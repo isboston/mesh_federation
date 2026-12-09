@@ -48,6 +48,11 @@ def sync_docs() -> None:
             if asset.is_file():
                 (assets_dst / asset.name).write_bytes(asset.read_bytes())
 
+    for root_file in ("LICENSE", "NOTICE"):
+        src_file = BASE_DIR.parent / root_file
+        if src_file.is_file():
+            (APP_DIR / root_file).write_bytes(src_file.read_bytes())
+
 
 def read_app_version() -> str:
     info_xml = APP_DIR / "appinfo" / "info.xml"
