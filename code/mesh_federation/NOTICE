@@ -4,25 +4,17 @@ Copyright (C) 2026 razkkman (https://github.com/razkkman/mesh_federation)
 Original Author: razkkman (https://github.com/razkkman)
 Upstream Repository: https://github.com/razkkman/mesh_federation
 
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as published
-by the Free Software Foundation, either version 3 of the License, or
-(at your option) any later version.
+This software is licensed under the GNU Affero General Public License,
+version 3 or (at your option) any later version (AGPLv3). See the LICENSE
+file in the repository root for the full license text.
 
-ADDITIONAL ATTRIBUTION TERMS (GNU AGPL v3.0, Section 7(b)):
-In accordance with Section 7(b) of the GNU Affero General Public License
-version 3.0, any redistribution, fork, customization, or derivative work
-based on this software MUST preserve the following reasonable legal notices
-and author attributions:
-
-1. Keep this NOTICE file and the copyright attribution
-   "Copyright (C) 2026 razkkman (https://github.com/razkkman/mesh_federation)"
-   intact across all source copies, forks, and distributed archives.
-2. Retain a clear attribution and link to the original author and upstream
-   repository (https://github.com/razkkman/mesh_federation) in project
-   documentation and metadata (such as README.md, NOTICE, and appinfo/info.xml).
-3. Prominently state any modifications made to the files, including the author
-   and date of modification, as required by GNU AGPL v3.0 Sections 4, 5, and 13.
-4. Ensure any modified version made available to users over a computer network
-   complies with GNU AGPL v3.0 Section 13 by providing access to the
-   corresponding modified source code along with these attribution notices.
+Additional Attribution Notice (pursuant to GNU AGPLv3, Section 7(b)):
+- Preserve this NOTICE file and the copyright/origin notices in the source
+  file headers across all copies, modifications, and derivative works of this
+  software.
+- Clearly indicate any modifications made to the files, including who made
+  the changes and when, in accordance with GNU AGPLv3 Sections 4, 5, and 13.
+- If you run a modified version on a server and make its functionality
+  available to users over a network, provide access to the corresponding
+  modified source code along with this attribution notice, per GNU AGPLv3
+  Section 13.
