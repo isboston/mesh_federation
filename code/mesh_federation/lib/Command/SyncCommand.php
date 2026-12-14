@@ -27,6 +27,7 @@ class SyncCommand extends Command {
 
     protected function execute(InputInterface $input, OutputInterface $output): int {
         $stats = $this->replication->processReplicationQueue(100);
+        $this->replication->syncLocalSharesForAllResources();
         $output->writeln((string)json_encode($stats, JSON_PRETTY_PRINT));
         return Command::SUCCESS;
     }

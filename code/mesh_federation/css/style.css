@@ -498,3 +498,20 @@
     margin: 10px 0;
     display: block;
 }
+
+.mf-inline-select {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+
+.mf-inline-select select {
+    flex: 1;
+    min-width: 0;
+}
+
+.mf-hint {
+    opacity: 0.78;
+    font-size: 12px;
+    line-height: 1.35;
+}

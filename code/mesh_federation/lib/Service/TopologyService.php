@@ -14,6 +14,10 @@ use OCA\MeshFederation\Db\LinkMapper;
 use OCA\MeshFederation\Db\Node;
 use OCA\MeshFederation\Db\NodeMapper;
 use OCP\IConfig;
+use OCP\IGroup;
+use OCP\IGroupManager;
+use OCP\IUser;
+use OCP\IUserManager;
 use RuntimeException;
 
 class TopologyService {
@@ -24,6 +28,8 @@ class TopologyService {
         private S2sClient $s2sClient,
         private AuditLogMapper $auditLog,
         private IConfig $config,
+        private IUserManager $userManager,
+        private IGroupManager $groupManager,
     ) {}
 
     public function initLocalNode(
@@ -301,5 +307,168 @@ class TopologyService {
 
     public function sanitizeSlug(string $uid): string {
         return preg_replace('/[^a-zA-Z0-9_-]/', '', $uid) ?: 'peer';
+    }
+
+    /**
+     * Resolve a Nextcloud group by exact GID, case-insensitive GID, or display name.
+     */
+    public function resolveGroup(string $identifier): ?IGroup {
+        $needle = trim($identifier);
+        if ($needle === '') {
+            return null;
+        }
+        $exact = $this->groupManager->get($needle);
+        if ($exact !== null) {
+            return $exact;
+        }
+
+        $needleLower = mb_strtolower($needle, 'UTF-8');
+        $candidates = $this->groupManager->search($needle, 100);
+        if (empty($candidates)) {
+            $candidates = $this->groupManager->search('', 500);
+        }
+
+        $displayExact = null;
+        $displayFold = null;
+        foreach ($candidates as $group) {
+            $gid = $group->getGID();
+            if (mb_strtolower($gid, 'UTF-8') === $needleLower) {
+                return $group;
+            }
+            $disp = $group->getDisplayName();
+            if ($disp === $needle && $displayExact === null) {
+                $displayExact = $group;
+            } elseif (mb_strtolower($disp, 'UTF-8') === $needleLower && $displayFold === null) {
+                $displayFold = $group;
+            }
+        }
+        return $displayExact ?? $displayFold;
+    }
+
+    /**
+     * Resolve a Nextcloud user by exact UID or case-insensitive UID match.
+     */
+    public function resolveUser(string $identifier): ?IUser {
+        $needle = trim($identifier);
+        if ($needle === '') {
+            return null;
+        }
+        $exact = $this->userManager->get($needle);
+        if ($exact !== null) {
+            return $exact;
+        }
+
+        $needleLower = mb_strtolower($needle, 'UTF-8');
+        foreach ($this->userManager->search($needle, 50) as $user) {
+            if (mb_strtolower($user->getUID(), 'UTF-8') === $needleLower) {
+                return $user;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * List local Nextcloud users and groups formatted for discovery dropdowns.
+     *
+     * @return array{users: array<int, array{id: string, display_name: string}>, groups: array<int, array{id: string, display_name: string}>}
+     */
+    public function listLocalPrincipals(int $limit = 500): array {
+        $users = [];
+        foreach ($this->userManager->search('', $limit) as $u) {
+            $uid = $u->getUID();
+            $disp = trim((string)$u->getDisplayName());
+            $users[$uid] = [
+                'id' => $uid,
+                'display_name' => $disp !== '' ? $disp : $uid,
+            ];
+        }
+
+        $groups = [];
+        foreach ($this->groupManager->search('', $limit) as $g) {
+            $gid = $g->getGID();
+            $disp = trim((string)$g->getDisplayName());
+            $groups[$gid] = [
+                'id' => $gid,
+                'display_name' => $disp !== '' ? $disp : $gid,
+            ];
+        }
+
+        $sortFn = static fn (array $a, array $b): int => strnatcasecmp($a['display_name'] . ' ' . $a['id'], $b['display_name'] . ' ' . $b['id']);
+        $usersList = array_values($users);
+        $groupsList = array_values($groups);
+        usort($usersList, $sortFn);
+        usort($groupsList, $sortFn);
+
+        return ['users' => $usersList, 'groups' => $groupsList];
+    }
+
+    /**
+     * Discover users and groups for a local or remote target node without failing if remote discovery is unavailable.
+     */
+    public function discoverPrincipalsForNode(string $nodeUid): array {
+        $localNode = $this->getLocalNode();
+        $targetUid = trim($nodeUid) !== '' ? trim($nodeUid) : $localNode->getNodeUid();
+        $targetNode = $this->nodeMapper->findByUid($targetUid);
+        if ($targetNode === null) {
+            throw new RuntimeException('Target node not found: ' . $targetUid);
+        }
+
+        if ($targetNode->getIsLocal() || $targetUid === $localNode->getNodeUid()) {
+            $local = $this->listLocalPrincipals(500);
+            return [
+                'node_uid' => $targetNode->getNodeUid(),
+                'display_name' => $targetNode->getDisplayName(),
+                'is_local' => true,
+                'users' => $local['users'],
+                'groups' => $local['groups'],
+                'scoped' => false,
+                'discovery_enabled' => true,
+                'discovery_available' => true,
+            ];
+        }
+
+        $link = $this->linkMapper->findByPeerUid($targetNode->getNodeUid());
+        if ($link !== null && !$link->getAllowDiscovery()) {
+            return [
+                'node_uid' => $targetNode->getNodeUid(),
+                'display_name' => $targetNode->getDisplayName(),
+                'is_local' => false,
+                'users' => [],
+                'groups' => [],
+                'scoped' => true,
+                'discovery_enabled' => false,
+                'discovery_available' => false,
+                'reason' => 'discovery_disabled',
+            ];
+        }
+
+        try {
+            $resp = $this->s2sClient->requestJson($targetNode, 'GET', '/s2s/v1/discovery/principals', [], 6);
+            $discoveryEnabled = (bool)($resp['discovery_enabled'] ?? true);
+            return [
+                'node_uid' => $targetNode->getNodeUid(),
+                'display_name' => $targetNode->getDisplayName(),
+                'is_local' => false,
+                'users' => is_array($resp['users'] ?? null) ? array_values($resp['users']) : [],
+                'groups' => is_array($resp['groups'] ?? null) ? array_values($resp['groups']) : [],
+                'scoped' => (bool)($resp['scoped'] ?? false),
+                'discovery_enabled' => $discoveryEnabled,
+                'discovery_available' => $discoveryEnabled,
+                'reason' => $discoveryEnabled ? '' : 'discovery_disabled_remote',
+            ];
+        } catch (\Throwable $e) {
+            return [
+                'node_uid' => $targetNode->getNodeUid(),
+                'display_name' => $targetNode->getDisplayName(),
+                'is_local' => false,
+                'users' => [],
+                'groups' => [],
+                'scoped' => false,
+                'discovery_enabled' => false,
+                'discovery_available' => false,
+                'reason' => 'unreachable',
+                'error' => $e->getMessage(),
+            ];
+        }
     }
 }

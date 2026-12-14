@@ -41,6 +41,7 @@ return [
         ['name' => 'resource_api#triggerFailover', 'url' => '/api/v1/resources/{resourceUid}/failover', 'verb' => 'POST'],
         ['name' => 'resource_api#createAutonomousBranch', 'url' => '/api/v1/resources/{resourceUid}/branch', 'verb' => 'POST'],
         ['name' => 'resource_api#getAuditLog', 'url' => '/api/v1/resources/{resourceUid}/audit', 'verb' => 'GET'],
+        ['name' => 'resource_api#discoverPrincipals', 'url' => '/api/v1/discovery/principals', 'verb' => 'GET'],
 
         // OnlyOffice DocumentServer Endpoints (token/JWT authenticated)
         ['name' => 'onlyoffice#download', 'url' => '/onlyoffice/download/{resourceUid}', 'verb' => 'GET'],

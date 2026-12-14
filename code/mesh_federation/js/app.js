@@ -62,6 +62,7 @@
     let resourcesCache = null;
     let nginxStatusCache = null;
     let docsLoadedLang = null;
+    let principalsCache = {};
 
     function updateFailoverHint() {
         const failoverSel = document.getElementById('mf-failover-mode');
@@ -87,6 +88,10 @@
         if (localFilesCache) renderLocalFiles(localFilesCache);
         if (resourcesCache) renderResources(resourcesCache);
         if (nginxStatusCache) renderNginxApplyStatus(nginxStatusCache);
+        const sharePeer = document.getElementById('mf-share-peer');
+        if (sharePeer && sharePeer.value && principalsCache[sharePeer.value]) {
+            renderSharePrincipalOptions(principalsCache[sharePeer.value]);
+        }
         updateFailoverHint();
         const docsPanel = document.getElementById('mf-tab-docs');
         if (docsPanel && docsPanel.style.display !== 'none') {
@@ -242,6 +247,7 @@
     function renderSharePeerOptions(data) {
         const sel = document.getElementById('mf-share-peer');
         if (!sel) return;
+        const prev = sel.value;
         const nodes = data.nodes || [];
         const sorted = [...nodes].sort((a, b) => Number(!!a.is_local) - Number(!!b.is_local));
         sel.innerHTML = sorted.map((n) => {
@@ -250,6 +256,91 @@
                 : `${n.display_name} (${n.base_url})`;
             return `<option value="${esc(n.node_uid)}">${esc(label)}</option>`;
         }).join('');
+        if (prev && sorted.some((n) => n.node_uid === prev)) {
+            sel.value = prev;
+        }
+    }
+
+    function syncPrincipalInputVisibility() {
+        const sel = document.getElementById('mf-share-principal-select');
+        const input = document.getElementById('mf-share-principal-id');
+        if (!sel || !input) return;
+        const isManual = !sel.value || sel.value === '__manual__';
+        input.style.display = isManual ? 'block' : 'none';
+    }
+
+    function renderSharePrincipalOptions(data) {
+        const sel = document.getElementById('mf-share-principal-select');
+        const typeEl = document.getElementById('mf-share-principal-type');
+        const hintEl = document.getElementById('mf-share-principal-hint');
+        if (!sel || !typeEl) return;
+
+        const pType = typeEl.value === 'group' ? 'group' : 'user';
+        const items = pType === 'group' ? ((data && data.groups) || []) : ((data && data.users) || []);
+        const prevVal = sel.value;
+
+        const options = items.map((item) => {
+            const id = String(item.id || '');
+            const disp = String(item.display_name || '').trim();
+            const label = disp && disp !== id ? `${disp} (${id})` : id;
+            return `<option value="${esc(id)}">${esc(label)}</option>`;
+        });
+        options.push(`<option value="__manual__">${esc(t('share_manual_option'))}</option>`);
+        sel.innerHTML = options.join('');
+
+        if (items.length > 0) {
+            const keepPrev = prevVal && prevVal !== '__manual__' && items.some((it) => String(it.id) === prevVal);
+            sel.value = keepPrev ? prevVal : String(items[0].id);
+        } else {
+            sel.value = '__manual__';
+        }
+        syncPrincipalInputVisibility();
+
+        if (hintEl) {
+            if (!data) {
+                hintEl.textContent = t('share_hint_remote_unreachable');
+            } else if (items.length > 0) {
+                if (data.is_local) {
+                    hintEl.textContent = t(pType === 'group' ? 'share_hint_local_groups' : 'share_hint_local_users', { count: items.length });
+                } else if (data.scoped) {
+                    hintEl.textContent = t('share_hint_remote_scoped', { count: items.length });
+                } else {
+                    hintEl.textContent = t(pType === 'group' ? 'share_hint_remote_groups' : 'share_hint_remote_users', { count: items.length });
+                }
+            } else if (data.reason === 'discovery_disabled' || data.reason === 'discovery_disabled_remote') {
+                hintEl.textContent = t('share_hint_discovery_disabled');
+            } else if (!data.discovery_available) {
+                hintEl.textContent = t('share_hint_remote_unreachable');
+            } else {
+                hintEl.textContent = t(pType === 'group' ? 'share_hint_no_groups' : 'share_hint_no_users');
+            }
+        }
+    }
+
+    async function loadSharePrincipals(nodeUid, forceRefresh = false) {
+        const sel = document.getElementById('mf-share-principal-select');
+        const hintEl = document.getElementById('mf-share-principal-hint');
+        if (!sel || !nodeUid) return;
+
+        if (!forceRefresh && principalsCache[nodeUid]) {
+            renderSharePrincipalOptions(principalsCache[nodeUid]);
+            return;
+        }
+
+        sel.innerHTML = `<option value="__manual__">${esc(t('share_principals_loading'))}</option>`;
+        if (hintEl) hintEl.textContent = t('share_principals_loading');
+        syncPrincipalInputVisibility();
+
+        try {
+            const data = await api('/api/v1/discovery/principals?node_uid=' + encodeURIComponent(nodeUid));
+            principalsCache[nodeUid] = data;
+            const currentPeer = document.getElementById('mf-share-peer');
+            if (!currentPeer || currentPeer.value === nodeUid) {
+                renderSharePrincipalOptions(data);
+            }
+        } catch (_) {
+            renderSharePrincipalOptions(null);
+        }
     }
 
     function renderLocalFiles(files) {
@@ -350,6 +441,10 @@
                 document.getElementById('mf-share-title').textContent = btn.dataset.name;
                 const panel = document.getElementById('mf-share-panel');
                 panel.style.display = 'block';
+                const peerSel = document.getElementById('mf-share-peer');
+                if (peerSel && peerSel.value) {
+                    loadSharePrincipals(peerSel.value, true);
+                }
                 panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
             });
         });
@@ -654,14 +749,56 @@
         });
     }
 
+    const sharePeerSel = document.getElementById('mf-share-peer');
+    if (sharePeerSel) {
+        sharePeerSel.addEventListener('change', () => {
+            loadSharePrincipals(sharePeerSel.value, false);
+        });
+    }
+
+    const shareTypeSel = document.getElementById('mf-share-principal-type');
+    if (shareTypeSel) {
+        shareTypeSel.addEventListener('change', () => {
+            const peerVal = sharePeerSel ? sharePeerSel.value : '';
+            if (peerVal && principalsCache[peerVal]) {
+                renderSharePrincipalOptions(principalsCache[peerVal]);
+            } else if (peerVal) {
+                loadSharePrincipals(peerVal, false);
+            }
+        });
+    }
+
+    const sharePrincipalSel = document.getElementById('mf-share-principal-select');
+    if (sharePrincipalSel) {
+        sharePrincipalSel.addEventListener('change', syncPrincipalInputVisibility);
+    }
+
+    const shareRefreshBtn = document.getElementById('mf-share-refresh-principals');
+    if (shareRefreshBtn) {
+        shareRefreshBtn.addEventListener('click', () => {
+            if (sharePeerSel && sharePeerSel.value) {
+                loadSharePrincipals(sharePeerSel.value, true);
+            }
+        });
+    }
+
     const shareSubmit = document.getElementById('mf-share-submit');
     if (shareSubmit) {
         shareSubmit.addEventListener('click', async () => {
             const resourceUid = document.getElementById('mf-share-resource-uid').value;
             const targetNodeUid = document.getElementById('mf-share-peer').value;
             const principalType = document.getElementById('mf-share-principal-type').value;
-            const principalId = document.getElementById('mf-share-principal-id').value.trim();
+            const selectEl = document.getElementById('mf-share-principal-select');
+            const inputEl = document.getElementById('mf-share-principal-id');
+            const principalId = (selectEl && selectEl.value && selectEl.value !== '__manual__')
+                ? selectEl.value.trim()
+                : (inputEl ? inputEl.value.trim() : '');
             const priority = parseInt(document.getElementById('mf-share-priority').value, 10) || 100;
+
+            if (!principalId) {
+                showAlert(t('share_principal_required'), true);
+                return;
+            }
 
             try {
                 await api('/api/v1/resources/' + encodeURIComponent(resourceUid) + '/share', 'POST', {

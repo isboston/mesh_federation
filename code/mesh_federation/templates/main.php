@@ -83,8 +83,13 @@ style('mesh_federation', 'style');
                     </select>
                 </div>
                 <div class="mf-field">
-                    <label for="mf-share-principal-id" data-i18n="share_principal_id">Username or Group ID on target node</label>
-                    <input type="text" id="mf-share-principal-id" data-i18n-placeholder="share_principal_ph" placeholder="e.g. admin or editors">
+                    <label for="mf-share-principal-select" data-i18n="share_principal_id">Username or Group ID on target node</label>
+                    <div class="mf-inline-select">
+                        <select id="mf-share-principal-select"></select>
+                        <button type="button" id="mf-share-refresh-principals" class="mf-btn" data-i18n-tip="share_refresh_tip" data-tip="Refresh users and groups list from target server" aria-label="Refresh">↻</button>
+                    </div>
+                    <input type="text" id="mf-share-principal-id" data-i18n-placeholder="share_principal_ph" placeholder="e.g. admin or editors" style="display:none; margin-top:6px;">
+                    <small id="mf-share-principal-hint" class="mf-hint"></small>
                 </div>
                 <div class="mf-field">
                     <label for="mf-share-priority" data-i18n="share_priority">Node Failover Priority (lower = higher)</label>

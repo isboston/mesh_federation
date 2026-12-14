@@ -327,4 +327,17 @@ class ResourceApiController extends Controller {
         );
         return new DataResponse(['audit' => $entries]);
     }
+
+    public function discoverPrincipals(): DataResponse {
+        $user = $this->userSession->getUser();
+        if ($user === null) {
+            return new DataResponse(['error' => 'Unauthorized'], Http::STATUS_UNAUTHORIZED);
+        }
+        $nodeUid = trim((string)$this->request->getParam('node_uid', ''));
+        try {
+            return new DataResponse($this->topology->discoverPrincipalsForNode($nodeUid));
+        } catch (\Throwable $e) {
+            return new DataResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+        }
+    }
 }

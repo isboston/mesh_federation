@@ -646,6 +646,105 @@ def main() -> int:
             except Exception:
                 pass
 
+    # ------------------------------------------------------------------
+    # SCENARIO 10: Local & Remote Group Sharing (tren, Cyrillic все, case-mismatch) & Principal Discovery API
+    # ------------------------------------------------------------------
+    print("\n[Scenario 10] Testing local/remote group sharing (tren / все / case fallback) and principal discovery API...")
+    n1_uid = node_uids["Node-1"]
+    for n_idx in (1, 2):
+        occ(n_idx, ["group:add", "tren"], check=False)
+        occ(n_idx, ["group:add", "все"], check=False)
+        ensure_local_user(n_idx, "tren_user", "MeshTest_9472!Alpha")
+        ensure_local_user(n_idx, "tren_member", "MeshTest_9472!Alpha")
+        ensure_local_user(n_idx, "vse_member", "MeshTest_9472!Alpha")
+        occ(n_idx, ["group:adduser", "tren", "tren_user"], check=False)
+        occ(n_idx, ["group:adduser", "tren", "tren_member"], check=False)
+        occ(n_idx, ["group:adduser", "все", "vse_member"], check=False)
+
+    # Reset any prior bruteforce rows on nc1/nc2 so test logins are immediate
+    for n_idx in (1, 2):
+        docker_exec(f"nc{n_idx}-db", ["psql", "-U", "nextcloud", "-d", "nextcloud", "-c", "DELETE FROM oc_bruteforce_attempts;"], check=False)
+
+    # Verify /api/v1/discovery/principals for BOTH local ("This server") and remote (Node-2)
+    disc_local = must_ok(*nc1.api(f"/api/v1/discovery/principals?node_uid={n1_uid}"), "discover local principals")
+    assert disc_local["is_local"] is True and disc_local["discovery_available"] is True
+    local_user_ids = {u["id"] for u in disc_local.get("users", [])}
+    local_group_ids = {g["id"] for g in disc_local.get("groups", [])}
+    assert {"admin", "tren_user", "tren_member"}.issubset(local_user_ids), f"Missing local users: {local_user_ids}"
+    assert {"tren", "все"}.issubset(local_group_ids), f"Missing local groups: {local_group_ids}"
+
+    disc_remote = must_ok(*nc1.api(f"/api/v1/discovery/principals?node_uid={n2_uid}"), "discover remote principals")
+    assert disc_remote["is_local"] is False and disc_remote["discovery_available"] is True
+    remote_user_ids = {u["id"] for u in disc_remote.get("users", [])}
+    remote_group_ids = {g["id"] for g in disc_remote.get("groups", [])}
+    assert {"admin", "user2", "tren_member"}.issubset(remote_user_ids), f"Missing remote users: {remote_user_ids}"
+    assert {"editors", "tren", "все"}.issubset(remote_group_ids), f"Missing remote groups: {remote_group_ids}"
+
+    nc1_tren_user = NextcloudClient(f"http://localhost:{args.base_port + 1}", "tren_user", "MeshTest_9472!Alpha")
+    nc1_tren_member = NextcloudClient(f"http://localhost:{args.base_port + 1}", "tren_member", "MeshTest_9472!Alpha")
+    nc1_vse_member = NextcloudClient(f"http://localhost:{args.base_port + 1}", "vse_member", "MeshTest_9472!Alpha")
+    nc2_tren_member = NextcloudClient(f"http://localhost:{args.base_port + 2}", "tren_member", "MeshTest_9472!Alpha")
+    nc2_vse_member = NextcloudClient(f"http://localhost:{args.base_port + 2}", "vse_member", "MeshTest_9472!Alpha")
+
+    g_file_local = f"grp_local_{ts}.txt"
+    g_file_remote = f"grp_remote_{ts}.txt"
+    g_payload = b"group share verification content\n"
+    grp_cleanup = []
+    try:
+        # 1) Local share on "This server" to direct user + group 'Tren' (case-insensitive) + Cyrillic group 'все'
+        nc1.webdav_put(g_file_local, g_payload)
+        lf_local = next(f for f in must_ok(*nc1.api("/api/v1/local-files"), "list local grp file")["files"] if f["name"] == g_file_local)
+        uid_local = must_ok(*nc1.api("/api/v1/resources/publish", "POST", {"file_id": lf_local["id"]}), "publish local grp")["resource"]["resource_uid"]
+        grp_cleanup.append((uid_local, g_file_local))
+
+        must_ok(*nc1.api(f"/api/v1/resources/{uid_local}/share", "POST", {
+            "target_node_uid": n1_uid, "principal_type": "user", "principal_id": "tren_user", "permissions": 3,
+        }), "share local user tren_user")
+        must_ok(*nc1.api(f"/api/v1/resources/{uid_local}/share", "POST", {
+            "target_node_uid": n1_uid, "principal_type": "group", "principal_id": "Tren", "permissions": 3,
+        }), "share local group Tren (case-insensitive)")
+        must_ok(*nc1.api(f"/api/v1/resources/{uid_local}/share", "POST", {
+            "target_node_uid": n1_uid, "principal_type": "group", "principal_id": "все", "permissions": 3,
+        }), "share local group все")
+
+        assert nc1_tren_user.webdav_get(f"/Federation/{g_file_local}") == (200, g_payload)
+        assert nc1_tren_member.webdav_get(f"/Federation/{g_file_local}") == (200, g_payload)
+        assert nc1_vse_member.webdav_get(f"/Federation/{g_file_local}") == (200, g_payload)
+
+        # Unshare group 'tren': tren_member must lose /Federation access, while tren_user (direct user share) keeps it
+        local_res = next(r for r in must_ok(*nc1.api("/api/v1/resources"), "list for unshare")["resources"] if r["resource_uid"] == uid_local)
+        tren_grp_share = next(s for s in local_res["shares"] if s["target_node_uid"] == n1_uid and s["principal_type"] == "group" and s["principal_id"] == "tren")
+        must_ok(*nc1.api(f"/api/v1/resources/{uid_local}/shares/{tren_grp_share['id']}", "DELETE"), "unshare local group tren")
+        assert nc1_tren_member.webdav_get(f"/Federation/{g_file_local}")[0] == 404, "Group member should lose access after group unshare"
+        assert nc1_tren_user.webdav_get(f"/Federation/{g_file_local}") == (200, g_payload), "Direct user share must survive overlapping group unshare"
+
+        # 2) Remote share to Node-2 groups 'TREN' (case-insensitive) and 'все'
+        nc1.webdav_put(g_file_remote, g_payload)
+        lf_remote = next(f for f in must_ok(*nc1.api("/api/v1/local-files"), "list remote grp file")["files"] if f["name"] == g_file_remote)
+        uid_remote = must_ok(*nc1.api("/api/v1/resources/publish", "POST", {"file_id": lf_remote["id"]}), "publish remote grp")["resource"]["resource_uid"]
+        grp_cleanup.append((uid_remote, g_file_remote))
+
+        must_ok(*nc1.api(f"/api/v1/resources/{uid_remote}/share", "POST", {
+            "target_node_uid": n2_uid, "principal_type": "group", "principal_id": "TREN", "permissions": 3,
+        }), "share remote group TREN")
+        must_ok(*nc1.api(f"/api/v1/resources/{uid_remote}/share", "POST", {
+            "target_node_uid": n2_uid, "principal_type": "group", "principal_id": "все", "permissions": 3,
+        }), "share remote group все")
+
+        assert nc2_tren_member.webdav_get(f"/Federation/{g_file_remote}") == (200, g_payload), "Node-2 tren_member missing file"
+        assert nc2_vse_member.webdav_get(f"/Federation/{g_file_remote}") == (200, g_payload), "Node-2 vse_member missing file"
+        print("Local & remote group sharing (tren / все / case-insensitive / overlap / discovery) verified!")
+    finally:
+        for ruid, fname in grp_cleanup:
+            try:
+                nc1.api(f"/api/v1/resources/{ruid}", "DELETE")
+            except Exception:
+                pass
+            try:
+                nc1.webdav_delete(fname)
+            except Exception:
+                pass
+
     print("\nALL SCENARIO TESTS PASSED.")
     return 0
 

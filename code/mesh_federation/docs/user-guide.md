@@ -7,7 +7,7 @@ tags: [federation, nextcloud_app, user_guide, onlyoffice, documentation]
 # `Mesh Federation` User & Admin Guide
 
 > [!NOTE] Documentation Currency
-> This guide covers `mesh_federation` **`0.6.2`** on **Nextcloud 31**, **PHP 8.2/8.3**, **PostgreSQL 14+**, **Nginx**, and **OnlyOffice DocumentServer** (including `onlyoffice-documentserver-unlimited`). Keep this guide updated in lockstep with changes in `/code`.
+> This guide covers `mesh_federation` **`0.6.3`** on **Nextcloud 31**, **PHP 8.2/8.3**, **PostgreSQL 14+**, **Nginx**, and **OnlyOffice DocumentServer** (including `onlyoffice-documentserver-unlimited`). Keep this guide updated in lockstep with changes in `/code`.
 > Both the Nextcloud web UI and the built-in Documentation tab support instant **RU / EN** language switching in the top-right header.
 
 ---
@@ -165,7 +165,7 @@ Switch to **Documents & Sharing**.
 2. Select:
    - **Target Node (Peer)** (`Node-2`, or `(This server — local sharing)`);
    - **Principal Type:** `User (user)` or `Group (group)`;
-   - **Username or Group ID** on the selected server;
+   - **Username or Group ID** — automatically populated as a searchable dropdown list of users or groups from the selected server (both for `(This server — local sharing)` and for connected peers with S2S discovery enabled; includes a refresh `↻` button and manual-entry fallback if a remote peer is offline or discovery is disabled);
    - **Node Failover Priority** (smaller integer = higher priority; origin defaults to `10`, peers commonly `20`, `30`, ...).
 3. Click **Send Invitation & Replica**. The remote node receives a replica in `/Federation/`, and matching users see a **`Federation`** folder in Nextcloud **Files**.
 
