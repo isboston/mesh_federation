@@ -354,35 +354,53 @@ class S2sController extends Controller {
 
         $link = $this->linkMapper->findByPeerUid($sender->getNodeUid());
         if ($link === null || !$link->getAllowDiscovery()) {
-            return new DataResponse(['users' => [], 'groups' => [], 'scoped' => true]);
+            return new DataResponse([
+                'users' => [],
+                'groups' => [],
+                'scoped' => true,
+                'discovery_enabled' => false,
+            ]);
         }
 
-        // Granular discovery: if allowed_groups is non-empty, return ONLY users in those groups
+        // Granular discovery: if allowed_groups is non-empty, return ONLY users & groups in those groups
         $allowedGroups = $link->getAllowedGroupsList();
         $usersOut = [];
         $groupsOut = [];
 
         if (!empty($allowedGroups)) {
             foreach ($allowedGroups as $gid) {
-                $group = $this->groupManager->get((string)$gid);
+                $group = $this->topology->resolveGroup((string)$gid);
                 if ($group === null) {
                     continue;
                 }
-                $groupsOut[] = ['id' => $group->getGID(), 'display_name' => $group->getDisplayName()];
+                $canonicalGid = $group->getGID();
+                $disp = trim((string)$group->getDisplayName());
+                $groupsOut[$canonicalGid] = [
+                    'id' => $canonicalGid,
+                    'display_name' => $disp !== '' ? $disp : $canonicalGid,
+                ];
                 foreach ($group->getUsers() as $u) {
-                    $usersOut[$u->getUID()] = ['id' => $u->getUID(), 'display_name' => $u->getDisplayName()];
+                    $uid = $u->getUID();
+                    $uDisp = trim((string)$u->getDisplayName());
+                    $usersOut[$uid] = [
+                        'id' => $uid,
+                        'display_name' => $uDisp !== '' ? $uDisp : $uid,
+                    ];
                 }
             }
+            $usersOut = array_values($usersOut);
+            $groupsOut = array_values($groupsOut);
         } else {
-            foreach ($this->userManager->search('', 50) as $u) {
-                $usersOut[$u->getUID()] = ['id' => $u->getUID(), 'display_name' => $u->getDisplayName()];
-            }
+            $local = $this->topology->listLocalPrincipals(500);
+            $usersOut = $local['users'];
+            $groupsOut = $local['groups'];
         }
 
         return new DataResponse([
-            'users' => array_values($usersOut),
+            'users' => $usersOut,
             'groups' => $groupsOut,
             'scoped' => !empty($allowedGroups),
+            'discovery_enabled' => true,
         ]);
     }
 

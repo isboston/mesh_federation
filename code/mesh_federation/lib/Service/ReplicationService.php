@@ -22,8 +22,10 @@ use OCP\Constants;
 use OCP\Files\File;
 use OCP\IDBConnection;
 use OCP\IGroupManager;
+use OCP\IUserManager;
 use OCP\Share\IManager as ShareManager;
 use OCP\Share\IShare;
+use Psr\Log\LoggerInterface;
 use RuntimeException;
 
 class ReplicationService {
@@ -71,6 +73,8 @@ class ReplicationService {
         private AuditLogMapper $auditLog,
         private IGroupManager $groupManager,
         private ShareManager $shareManager,
+        private IUserManager $userManager,
+        private LoggerInterface $logger,
     ) {}
 
     /**
@@ -149,11 +153,21 @@ class ReplicationService {
             throw new RuntimeException('Resource not found: ' . $resourceUid);
         }
 
+        $principalType = strtolower(trim($principalType));
+        if ($principalType !== 'user' && $principalType !== 'group') {
+            throw new RuntimeException('Invalid principal_type: ' . $principalType);
+        }
+
         $targetNode = $this->nodeMapper->findByUid($targetNodeUid);
         if ($targetNode === null) {
             throw new RuntimeException('Target node not found: ' . $targetNodeUid);
         }
         $isLocalTarget = $targetNode->getIsLocal() || $targetNodeUid === $localNode->getNodeUid();
+        if ($isLocalTarget) {
+            $principalId = $this->resolvePrincipalIdForLocalNode($principalType, $principalId, true);
+        } else {
+            $principalId = trim($principalId);
+        }
 
         $existingShare = $this->shareMapper->findExact($resourceUid, $targetNodeUid, $principalType, $principalId);
         if ($existingShare === null) {
@@ -347,10 +361,13 @@ class ReplicationService {
 
             foreach ($shares as $s) {
                 $tNode = (string)($s['target_node_uid'] ?? '');
-                $pType = (string)($s['principal_type'] ?? 'user');
-                $pId = (string)($s['principal_id'] ?? '');
+                $pType = strtolower(trim((string)($s['principal_type'] ?? 'user')));
+                $pId = trim((string)($s['principal_id'] ?? ''));
                 if ($tNode === '' || $pId === '') {
                     continue;
+                }
+                if ($tNode === $localNode->getNodeUid()) {
+                    $pId = $this->resolvePrincipalIdForLocalNode($pType, $pId, false);
                 }
                 $existingShare = $this->shareMapper->findExact($resourceUid, $tNode, $pType, $pId);
                 $perms = (int)($s['permissions'] ?? (Share::PERM_READ | Share::PERM_WRITE));
@@ -375,7 +392,8 @@ class ReplicationService {
             ]);
 
             $this->db->commit();
-            $this->syncLocalNextcloudShares($res, $shares, $localNode->getNodeUid());
+            $localShares = array_map(static fn (Share $s): array => $s->toArray(), $this->shareMapper->findByResource($resourceUid));
+            $this->syncLocalNextcloudShares($res, $localShares, $localNode->getNodeUid());
             return $res;
         } catch (\Throwable $e) {
             $this->db->rollBack();
@@ -919,12 +937,107 @@ class ReplicationService {
     }
 
     private function resolveLocalOwnerForShares(array $shares, string $localNodeUid): string {
+        return $this->resolveFallbackLocalUser($shares, $localNodeUid, null);
+    }
+
+    private function resolveFallbackLocalUser(array $shares, string $localNodeUid, ?string $excludeUser): string {
         foreach ($shares as $s) {
             if (($s['target_node_uid'] ?? '') === $localNodeUid && ($s['principal_type'] ?? '') === 'user') {
-                return (string)$s['principal_id'];
+                $resolved = $this->topology->resolveUser((string)($s['principal_id'] ?? ''));
+                if ($resolved !== null && $resolved->getUID() !== $excludeUser) {
+                    return $resolved->getUID();
+                }
+            }
+        }
+        if ($excludeUser !== 'admin' && $this->userManager->userExists('admin')) {
+            return 'admin';
+        }
+        $adminGroup = $this->topology->resolveGroup('admin');
+        if ($adminGroup !== null) {
+            foreach ($adminGroup->getUsers() as $member) {
+                if ($member->getUID() !== $excludeUser) {
+                    return $member->getUID();
+                }
+            }
+        }
+        foreach ($shares as $s) {
+            if (($s['target_node_uid'] ?? '') === $localNodeUid && ($s['principal_type'] ?? '') === 'group') {
+                $group = $this->topology->resolveGroup((string)($s['principal_id'] ?? ''));
+                if ($group !== null) {
+                    foreach ($group->getUsers() as $member) {
+                        if ($member->getUID() !== $excludeUser) {
+                            return $member->getUID();
+                        }
+                    }
+                }
+            }
+        }
+        foreach ($this->userManager->search('', 5) as $candidate) {
+            if ($candidate->getUID() !== $excludeUser) {
+                return $candidate->getUID();
             }
         }
         return 'admin';
+    }
+
+    private function resolvePrincipalIdForLocalNode(string $principalType, string $principalId, bool $strict): string {
+        $trimmed = trim($principalId);
+        if ($principalType === 'group') {
+            $group = $this->topology->resolveGroup($trimmed);
+            if ($group !== null) {
+                return $group->getGID();
+            }
+            if ($strict) {
+                throw new RuntimeException('Local group not found: ' . $trimmed);
+            }
+            return $trimmed;
+        }
+        if ($principalType === 'user') {
+            $user = $this->topology->resolveUser($trimmed);
+            if ($user !== null) {
+                return $user->getUID();
+            }
+            if ($strict) {
+                throw new RuntimeException('Local user not found: ' . $trimmed);
+            }
+            return $trimmed;
+        }
+        return $trimmed;
+    }
+
+    /**
+     * @return string[]
+     */
+    private function resolvePrincipalUserIds(string $principalType, string $principalId): array {
+        if ($principalType === 'user') {
+            $user = $this->topology->resolveUser($principalId);
+            return [$user !== null ? $user->getUID() : $principalId];
+        }
+        if ($principalType === 'group') {
+            $group = $this->topology->resolveGroup($principalId);
+            if ($group === null) {
+                return [];
+            }
+            $uids = [];
+            foreach ($group->getUsers() as $member) {
+                $uids[] = $member->getUID();
+            }
+            return array_values(array_unique($uids));
+        }
+        return [];
+    }
+
+    private function resolveLocalFileNode(Resource $res): ?File {
+        $owner = $res->getOwnerUser();
+        try {
+            return $this->storage->getFileByIdForUser($owner, $res->getLocalFileId());
+        } catch (\Throwable) {
+            try {
+                return $this->storage->getFileByPathForUser($owner, $res->getLocalPath());
+            } catch (\Throwable) {
+                return null;
+            }
+        }
     }
 
     /**
@@ -963,6 +1076,15 @@ class ReplicationService {
         }
 
         $existing = $this->shareMapper->findExact($resourceUid, $targetNodeUid, $principalType, $principalId);
+        if ($existing === null && $targetNodeUid === $localNode->getNodeUid()) {
+            $canonicalId = $this->resolvePrincipalIdForLocalNode($principalType, $principalId, false);
+            if ($canonicalId !== $principalId) {
+                $existing = $this->shareMapper->findExact($resourceUid, $targetNodeUid, $principalType, $canonicalId);
+                if ($existing !== null) {
+                    $principalId = $canonicalId;
+                }
+            }
+        }
         if ($existing !== null) {
             $this->shareMapper->delete($existing);
         }
@@ -970,6 +1092,14 @@ class ReplicationService {
         if ($targetNodeUid === $localNode->getNodeUid()) {
             $this->removeLocalNextcloudShares($resource, $principalType, $principalId);
             $this->cleanupRecipientReplicaAfterUnshare($resource, $localNode->getNodeUid(), $principalType, $principalId);
+            $fresh = $this->resourceMapper->findByUid($resourceUid);
+            if ($fresh !== null) {
+                $remainingShares = array_map(
+                    static fn (Share $s): array => $s->toArray(),
+                    $this->shareMapper->findByResource($resourceUid)
+                );
+                $this->syncLocalNextcloudShares($fresh, $remainingShares, $localNode->getNodeUid());
+            }
         }
 
         if ($propagate) {
@@ -1039,18 +1169,9 @@ class ReplicationService {
         self::$syncingLocalShares = true;
         try {
             $owner = $resource->getOwnerUser();
-            $fileNode = null;
-            try {
-                $fileNode = $this->storage->getFileByIdForUser($owner, $resource->getLocalFileId());
-            } catch (\Throwable) {
-                try {
-                    $fileNode = $this->storage->getFileByPathForUser($owner, $resource->getLocalPath());
-                } catch (\Throwable) {
-                    $fileNode = null;
-                }
-            }
+            $fileNode = $this->resolveLocalFileNode($resource);
             if ($fileNode !== null) {
-                $existingShares = $this->shareManager->getSharesBy($owner, IShare::TYPE_USER, $fileNode, false, 200);
+                $existingShares = $this->shareManager->getSharesBy($owner, IShare::TYPE_USER, $fileNode, false, -1);
                 foreach ($existingShares as $es) {
                     $this->shareManager->deleteShare($es);
                 }
@@ -1095,6 +1216,27 @@ class ReplicationService {
     }
 
     /**
+     * Refresh local Nextcloud /Federation shares for all federated resources (e.g. after group membership changes).
+     */
+    public function syncLocalSharesForAllResources(): void {
+        try {
+            $localNode = $this->topology->getLocalNode();
+        } catch (\Throwable) {
+            return;
+        }
+        $localUid = $localNode->getNodeUid();
+        foreach ($this->resourceMapper->findAll() as $res) {
+            $shares = array_map(
+                static fn (Share $s): array => $s->toArray(),
+                $this->shareMapper->findByResource($res->getResourceUid())
+            );
+            if (!empty($shares)) {
+                $this->syncLocalNextcloudShares($res, $shares, $localUid);
+            }
+        }
+    }
+
+    /**
      * Ensure every local user/group granted access sees the federated file inside their /Federation folder.
      */
     private function syncLocalNextcloudShares(Resource $res, array $shares, string $localNodeUid): void {
@@ -1108,14 +1250,13 @@ class ReplicationService {
 
     private function doSyncLocalNextcloudShares(Resource $res, array $shares, string $localNodeUid): void {
         $owner = $res->getOwnerUser();
-        try {
-            $fileNode = $this->storage->getFileByIdForUser($owner, $res->getLocalFileId());
-        } catch (\Throwable) {
-            try {
-                $fileNode = $this->storage->getFileByPathForUser($owner, $res->getLocalPath());
-            } catch (\Throwable) {
-                return;
-            }
+        $fileNode = $this->resolveLocalFileNode($res);
+        if ($fileNode === null) {
+            $this->logger->warning('Mesh Federation: failed to locate local file for share sync', [
+                'resource_uid' => $res->getResourceUid(),
+                'owner' => $owner,
+            ]);
+            return;
         }
 
         $targetRelPath = '/Federation/' . basename($res->getFileName());
@@ -1134,25 +1275,21 @@ class ReplicationService {
                 $ncPerms |= Constants::PERMISSION_UPDATE;
             }
 
-            $targetUsers = [];
-            if ($pType === 'user') {
-                $targetUsers = [$pId];
-            } elseif ($pType === 'group') {
-                $group = $this->groupManager->get($pId);
-                if ($group !== null) {
-                    foreach ($group->getUsers() as $member) {
-                        $targetUsers[] = $member->getUID();
-                    }
-                }
+            $targetUsers = $this->resolvePrincipalUserIds($pType, $pId);
+            if (empty($targetUsers) && $pType === 'group') {
+                $this->logger->info('Mesh Federation: group share resolved to zero users on this node', [
+                    'resource_uid' => $res->getResourceUid(),
+                    'group_id' => $pId,
+                ]);
             }
 
-            foreach (array_unique($targetUsers) as $uid) {
+            foreach ($targetUsers as $uid) {
                 if ($uid === $owner || $uid === '') {
                     continue;
                 }
                 try {
                     $this->storage->ensureUserFolder($uid, 'Federation');
-                    $existingShares = $this->shareManager->getSharesBy($owner, \OCP\Share\IShare::TYPE_USER, $fileNode, false, 100);
+                    $existingShares = $this->shareManager->getSharesBy($owner, \OCP\Share\IShare::TYPE_USER, $fileNode, false, -1);
                     $already = null;
                     foreach ($existingShares as $es) {
                         if ($es->getSharedWith() === $uid) {
@@ -1178,8 +1315,13 @@ class ReplicationService {
                             $this->shareManager->moveShare($already, $uid);
                         }
                     }
-                } catch (\Throwable) {
-                    // Best-effort local Nextcloud share creation; Mesh DB share remains authoritative
+                } catch (\Throwable $e) {
+                    $this->logger->warning('Mesh Federation: failed to sync local Nextcloud share', [
+                        'resource_uid' => $res->getResourceUid(),
+                        'target_user' => $uid,
+                        'principal' => $pType . ':' . $pId,
+                        'error' => $e->getMessage(),
+                    ]);
                 }
             }
         }
@@ -1189,36 +1331,24 @@ class ReplicationService {
         self::$syncingLocalShares = true;
         try {
             $owner = $res->getOwnerUser();
-            try {
-                $fileNode = $this->storage->getFileByIdForUser($owner, $res->getLocalFileId());
-            } catch (\Throwable) {
-                try {
-                    $fileNode = $this->storage->getFileByPathForUser($owner, $res->getLocalPath());
-                } catch (\Throwable) {
-                    return;
-                }
+            $fileNode = $this->resolveLocalFileNode($res);
+            if ($fileNode === null) {
+                return;
             }
 
-            $targetUsers = [];
-            if ($principalType === 'user') {
-                $targetUsers = [$principalId];
-            } elseif ($principalType === 'group') {
-                $group = $this->groupManager->get($principalId);
-                if ($group !== null) {
-                    foreach ($group->getUsers() as $member) {
-                        $targetUsers[] = $member->getUID();
-                    }
-                }
-            }
-
-            $existingShares = $this->shareManager->getSharesBy($owner, IShare::TYPE_USER, $fileNode, false, 100);
+            $targetUsers = $this->resolvePrincipalUserIds($principalType, $principalId);
+            $existingShares = $this->shareManager->getSharesBy($owner, IShare::TYPE_USER, $fileNode, false, -1);
             foreach ($existingShares as $es) {
                 if (in_array($es->getSharedWith(), $targetUsers, true)) {
                     $this->shareManager->deleteShare($es);
                 }
             }
-        } catch (\Throwable) {
-            // Best-effort local Nextcloud share removal
+        } catch (\Throwable $e) {
+            $this->logger->warning('Mesh Federation: failed to remove local Nextcloud share', [
+                'resource_uid' => $res->getResourceUid(),
+                'principal' => $principalType . ':' . $principalId,
+                'error' => $e->getMessage(),
+            ]);
         } finally {
             self::$syncingLocalShares = false;
         }
@@ -1255,13 +1385,8 @@ class ReplicationService {
         }
 
         if ($removedPrincipalType === 'user' && $removedPrincipalId === $resource->getOwnerUser()) {
-            $newOwner = 'admin';
-            foreach ($remainingLocal as $rem) {
-                if ($rem->getPrincipalType() === 'user' && $rem->getPrincipalId() !== '') {
-                    $newOwner = $rem->getPrincipalId();
-                    break;
-                }
-            }
+            $remainingLocalArr = array_map(static fn (Share $s): array => $s->toArray(), $remainingLocal);
+            $newOwner = $this->resolveFallbackLocalUser($remainingLocalArr, $localNodeUid, $removedPrincipalId);
             if ($newOwner !== $removedPrincipalId) {
                 try {
                     $written = self::runWithWriteEventsSuppressed(

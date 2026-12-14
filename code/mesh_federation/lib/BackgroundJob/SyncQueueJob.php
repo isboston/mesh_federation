@@ -23,5 +23,6 @@ class SyncQueueJob extends TimedJob {
 
     protected function run(mixed $argument): void {
         $this->replication->processReplicationQueue(100);
+        $this->replication->syncLocalSharesForAllResources();
     }
 }
