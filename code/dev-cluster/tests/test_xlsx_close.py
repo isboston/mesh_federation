@@ -38,10 +38,8 @@ def select_cell(page, cell):
 def edit(page, cell, previous, value):
     formula = select_cell(page, cell)
     expect(formula).to_have_value(previous)
-    formula.click()
-    formula.press("Control+a")
-    formula.press_sequentially(value)
-    formula.press("Enter")
+    page.keyboard.type(value)
+    page.keyboard.press("Enter")
 
 
 def main():
