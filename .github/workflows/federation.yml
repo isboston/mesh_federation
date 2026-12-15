@@ -11,6 +11,8 @@ jobs:
         working-directory: code/dev-cluster
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 5
       - run: python3 tests/validate_code.py
       - name: Install browser test dependencies
         run: |
@@ -40,6 +42,20 @@ jobs:
           docker compose exec -T nc1-app php /tmp/phpunit --bootstrap /tmp/bootstrap.php /tmp/ReplicationQueueTest.php
       - run: python3 tests/test_mesh_federation.py --nodes 3
       - run: python3 tests/test_scenarios.py
-      - run: python3 tests/test_xlsx_close.py
+      - name: Repeat XLSX edits
+        run: |
+          for i in {1..5}; do
+            echo "Fixed trial $i"
+            python3 tests/test_xlsx_close.py
+          done
+      - name: Diagnose original input
+        if: always()
+        run: |
+          git show 9e21490:code/dev-cluster/tests/test_xlsx_close.py > tests/diagnose.py
+          sed -i '/page.keyboard.type(value)/a\    print(cell, "before Enter:", repr(formula.input_value()), flush=True)' tests/diagnose.py
+          for i in {1..5}; do
+            echo "Original trial $i"
+            python3 tests/diagnose.py || break
+          done
       - if: failure()
         run: docker compose ps -a
