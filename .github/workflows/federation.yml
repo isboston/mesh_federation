@@ -40,6 +40,11 @@ jobs:
           docker compose exec -T nc1-app php /tmp/phpunit --bootstrap /tmp/bootstrap.php /tmp/ReplicationQueueTest.php
       - run: python3 tests/test_mesh_federation.py --nodes 3
       - run: python3 tests/test_scenarios.py
-      - run: python3 tests/test_xlsx_close.py
+      - name: Repeat XLSX edits
+        run: |
+          for i in {1..10}; do
+            echo "Fixed trial $i"
+            python3 tests/test_xlsx_close.py
+          done
       - if: failure()
         run: docker compose ps -a
