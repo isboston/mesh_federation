@@ -20,26 +20,28 @@ def open_editor(browser, client, uid):
     page.locator('button[type="submit"]').click()
     page.wait_for_url("**/apps/**")
     page.goto(f"{client.base_url}/index.php/apps/mesh_federation/editor/{uid}")
-    page.frame_locator("iframe[name=frameEditor]").locator("#ce-cell-name").wait_for()
+    editor = page.frame_locator("iframe[name=frameEditor]")
+    expect(editor.locator("#ce-cell-content")).to_have_value("Node", timeout=90000)
     return page
 
 
 def select_cell(page, cell):
-    name = page.frame_locator("iframe[name=frameEditor]").locator("#ce-cell-name")
-    name.fill(cell)
+    editor = page.frame_locator("iframe[name=frameEditor]")
+    name = editor.locator("#ce-cell-name")
+    name.click()
+    name.press("Control+a")
+    name.press_sequentially(cell)
     name.press("Enter")
+    return editor.locator("#ce-cell-content")
 
 
-def edit(page, cell, value):
-    select_cell(page, cell)
-    page.keyboard.type(value)
-    page.keyboard.press("Enter")
-
-
-def wait_for_edit(page, cell, value):
-    select_cell(page, cell)
-    formula = page.frame_locator("iframe[name=frameEditor]").locator("#ce-cell-content")
-    expect(formula).to_have_value(value, timeout=30000)
+def edit(page, cell, previous, value):
+    formula = select_cell(page, cell)
+    expect(formula).to_have_value(previous)
+    formula.click()
+    formula.press("Control+a")
+    formula.press_sequentially(value)
+    formula.press("Enter")
 
 
 def main():
@@ -66,12 +68,10 @@ def main():
         browser = pw.chromium.launch()
         first = open_editor(browser, owner, uid)
         last = open_editor(browser, user, uid)
-        wait_for_edit(first, "A1", "Node")
-        wait_for_edit(last, "B1", "Status")
-        edit(first, "A1", "OwnerEdit")
-        edit(last, "B1", "PeerEdit")
-        wait_for_edit(last, "A1", "OwnerEdit")
-        wait_for_edit(first, "B1", "PeerEdit")
+        edit(first, "A1", "Node", "OwnerEdit")
+        edit(last, "B1", "Status", "PeerEdit")
+        expect(select_cell(last, "A1")).to_have_value("OwnerEdit", timeout=30000)
+        expect(select_cell(first, "B1")).to_have_value("PeerEdit", timeout=30000)
         first.close()
         last.close()
         browser.close()
