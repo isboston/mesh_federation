@@ -38,10 +38,7 @@ def select_cell(page, cell):
 def edit(page, cell, previous, value):
     formula = select_cell(page, cell)
     expect(formula).to_have_value(previous)
-    print(cell, formula.evaluate("el => el.ownerDocument.activeElement.outerHTML.slice(0,160)"), flush=True)
-    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
-    page.evaluate("(text) => navigator.clipboard.writeText(text)", value)
-    page.keyboard.press("Control+v")
+    page.keyboard.insert_text(value)
     expect(formula).to_have_value(value)
     page.keyboard.press("Enter")
 
