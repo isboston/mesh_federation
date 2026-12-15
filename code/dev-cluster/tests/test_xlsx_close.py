@@ -38,7 +38,11 @@ def select_cell(page, cell):
 def edit(page, cell, previous, value):
     formula = select_cell(page, cell)
     expect(formula).to_have_value(previous)
-    page.keyboard.type(value)
+    print(cell, formula.evaluate("el => el.ownerDocument.activeElement.outerHTML.slice(0,160)"), flush=True)
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    page.evaluate("(text) => navigator.clipboard.writeText(text)", value)
+    page.keyboard.press("Control+v")
+    expect(formula).to_have_value(value)
     page.keyboard.press("Enter")
 
 
@@ -67,8 +71,8 @@ def main():
         first = open_editor(browser, owner, uid)
         last = open_editor(browser, user, uid)
         edit(first, "A1", "Node", "OwnerEdit")
-        expect(select_cell(last, "A1")).to_have_value("OwnerEdit", timeout=30000)
         edit(last, "B1", "Status", "PeerEdit")
+        expect(select_cell(last, "A1")).to_have_value("OwnerEdit", timeout=30000)
         expect(select_cell(first, "B1")).to_have_value("PeerEdit", timeout=30000)
         first.close()
         last.close()
