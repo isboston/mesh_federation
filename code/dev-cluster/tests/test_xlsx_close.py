@@ -38,8 +38,8 @@ def edit(page, cell, value):
 
 def wait_for_edit(page, cell, value):
     select_cell(page, cell)
-    formula = page.frame_locator("iframe[name=frameEditor]").locator("#ce-scroll-content")
-    expect(formula).to_have_text(value, timeout=30000)
+    formula = page.frame_locator("iframe[name=frameEditor]").locator("#ce-cell-content")
+    expect(formula).to_have_value(value, timeout=30000)
 
 
 def main():
@@ -66,6 +66,8 @@ def main():
         browser = pw.chromium.launch()
         first = open_editor(browser, owner, uid)
         last = open_editor(browser, user, uid)
+        wait_for_edit(first, "A1", "Node")
+        wait_for_edit(last, "B1", "Status")
         edit(first, "A1", "OwnerEdit")
         edit(last, "B1", "PeerEdit")
         wait_for_edit(last, "A1", "OwnerEdit")
