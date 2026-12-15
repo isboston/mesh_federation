@@ -5,7 +5,7 @@ import time
 from uuid import uuid4
 
 from openpyxl import load_workbook
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 from create_sample_docs import make_xlsx_bytes
 from test_scenarios import NextcloudClient, ensure_local_user, must_ok
@@ -24,12 +24,22 @@ def open_editor(browser, client, uid):
     return page
 
 
-def edit(page, cell, value):
+def select_cell(page, cell):
     name = page.frame_locator("iframe[name=frameEditor]").locator("#ce-cell-name")
     name.fill(cell)
     name.press("Enter")
+
+
+def edit(page, cell, value):
+    select_cell(page, cell)
     page.keyboard.type(value)
     page.keyboard.press("Enter")
+
+
+def wait_for_edit(page, cell, value):
+    select_cell(page, cell)
+    formula = page.frame_locator("iframe[name=frameEditor]").locator("#ce-scroll-content")
+    expect(formula).to_have_text(value, timeout=30000)
 
 
 def main():
@@ -57,8 +67,10 @@ def main():
         first = open_editor(browser, owner, uid)
         last = open_editor(browser, user, uid)
         edit(first, "A1", "OwnerEdit")
-        first.close()
         edit(last, "B1", "PeerEdit")
+        wait_for_edit(last, "A1", "OwnerEdit")
+        wait_for_edit(first, "B1", "PeerEdit")
+        first.close()
         last.close()
         browser.close()
 
