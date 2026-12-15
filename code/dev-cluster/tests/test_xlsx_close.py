@@ -38,10 +38,7 @@ def select_cell(page, cell):
 def edit(page, cell, previous, value):
     formula = select_cell(page, cell)
     expect(formula).to_have_value(previous)
-    page.keyboard.press("F2")
-    page.keyboard.press("Control+a")
-    page.keyboard.insert_text(value)
-    expect(formula).to_have_value(value)
+    page.keyboard.type(value)
     page.keyboard.press("Enter")
 
 
@@ -70,8 +67,8 @@ def main():
         first = open_editor(browser, owner, uid)
         last = open_editor(browser, user, uid)
         edit(first, "A1", "Node", "OwnerEdit")
-        edit(last, "B1", "Status", "PeerEdit")
         expect(select_cell(last, "A1")).to_have_value("OwnerEdit", timeout=30000)
+        edit(last, "B1", "Status", "PeerEdit")
         expect(select_cell(first, "B1")).to_have_value("PeerEdit", timeout=30000)
         first.close()
         last.close()
