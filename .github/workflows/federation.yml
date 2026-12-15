@@ -1,0 +1,45 @@
+name: Federation
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  cluster:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: code/dev-cluster
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/validate_code.py
+      - name: Install browser test dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/browser"
+          echo "$RUNNER_TEMP/browser/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/browser/bin/pip" install playwright==1.55.0 openpyxl==3.1.5
+          "$RUNNER_TEMP/browser/bin/playwright" install --with-deps chromium
+      - name: Start three nodes
+        run: |
+          python3 generate_cluster.py --nodes 3
+          for i in 1 2 3; do
+            docker compose up -d nc$i-web nc$i-cron ds$i
+            curl -fsS --retry 60 --retry-all-errors --retry-delay 3 --max-time 5 "http://localhost:$((8180+i))/healthcheck" | grep -qx true
+          done
+          python3 bootstrap_cluster.py --nodes 3 --topology full --mode proxy
+      - name: Test replication queue
+        run: |
+          curl -fsSL https://phar.phpunit.de/phpunit-10.phar -o "$RUNNER_TEMP/phpunit"
+          docker compose cp "$RUNNER_TEMP/phpunit" nc1-app:/tmp/phpunit
+          docker compose cp tests/ReplicationQueueTest.php nc1-app:/tmp/ReplicationQueueTest.php
+          docker compose exec -T nc1-app sh -c 'cat > /tmp/bootstrap.php' <<'PHP'
+          <?php
+          require "/var/www/html/3rdparty/autoload.php";
+          $loader = require "/var/www/html/lib/composer/autoload.php";
+          $loader->addPsr4("OCA\\MeshFederation\\", "/var/www/html/custom_apps/mesh_federation/lib");
+          PHP
+          docker compose exec -T nc1-app php /tmp/phpunit --bootstrap /tmp/bootstrap.php /tmp/ReplicationQueueTest.php
+      - run: python3 tests/test_mesh_federation.py --nodes 3
+      - run: python3 tests/test_scenarios.py
+      - run: python3 tests/test_xlsx_close.py
+      - if: failure()
+        run: docker compose ps -a
