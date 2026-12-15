@@ -5,7 +5,7 @@ import time
 from uuid import uuid4
 
 from openpyxl import load_workbook
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 from create_sample_docs import make_xlsx_bytes
 from test_scenarios import NextcloudClient, ensure_local_user, must_ok
@@ -20,14 +20,24 @@ def open_editor(browser, client, uid):
     page.locator('button[type="submit"]').click()
     page.wait_for_url("**/apps/**")
     page.goto(f"{client.base_url}/index.php/apps/mesh_federation/editor/{uid}")
-    page.frame_locator("iframe[name=frameEditor]").locator("#ce-cell-name").wait_for()
+    editor = page.frame_locator("iframe[name=frameEditor]")
+    expect(editor.locator("#ce-cell-content")).to_have_value("Node", timeout=90000)
     return page
 
 
-def edit(page, cell, value):
-    name = page.frame_locator("iframe[name=frameEditor]").locator("#ce-cell-name")
-    name.fill(cell)
+def select_cell(page, cell):
+    editor = page.frame_locator("iframe[name=frameEditor]")
+    name = editor.locator("#ce-cell-name")
+    name.click()
+    name.press("Control+a")
+    name.press_sequentially(cell)
     name.press("Enter")
+    return editor.locator("#ce-cell-content")
+
+
+def edit(page, cell, previous, value):
+    formula = select_cell(page, cell)
+    expect(formula).to_have_value(previous)
     page.keyboard.type(value)
     page.keyboard.press("Enter")
 
@@ -56,9 +66,11 @@ def main():
         browser = pw.chromium.launch()
         first = open_editor(browser, owner, uid)
         last = open_editor(browser, user, uid)
-        edit(first, "A1", "OwnerEdit")
+        edit(first, "A1", "Node", "OwnerEdit")
+        edit(last, "B1", "Status", "PeerEdit")
+        expect(select_cell(last, "A1")).to_have_value("OwnerEdit", timeout=30000)
+        expect(select_cell(first, "B1")).to_have_value("PeerEdit", timeout=30000)
         first.close()
-        edit(last, "B1", "PeerEdit")
         last.close()
         browser.close()
 

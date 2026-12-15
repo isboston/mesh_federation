@@ -6,9 +6,11 @@ use OCA\MeshFederation\Db;
 use OCA\MeshFederation\Service;
 use OCP\IDBConnection;
 use OCP\IGroupManager;
+use OCP\IUserManager;
 use OCP\Share\IManager;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
 
 final class ReplicationQueueTest extends TestCase {
     public static function replies(): array {
@@ -53,6 +55,7 @@ final class ReplicationQueueTest extends TestCase {
             $storage, $this->createStub(Service\CryptoService::class), $client, $nodes, $resources,
             $peers, $this->createStub(Db\ShareMapper::class), $queue, $audit,
             $this->createStub(IGroupManager::class), $this->createStub(IManager::class),
+            $this->createStub(IUserManager::class), $this->createStub(LoggerInterface::class),
         );
 
         self::assertSame(['sent' => (int)$accepted, 'failed' => (int)!$accepted], $service->processReplicationQueue());
